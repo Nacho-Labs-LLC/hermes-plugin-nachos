@@ -9,8 +9,6 @@
 _p.is_available
 _p.initialize
 _p.system_prompt_block
-_p.prefetch
-_p.queue_prefetch
 _p.get_tool_schemas
 _p.handle_tool_call
 _p.on_memory_write

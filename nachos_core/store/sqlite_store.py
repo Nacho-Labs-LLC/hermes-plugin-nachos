@@ -22,7 +22,7 @@ class SqliteStore(MemoryStore):
         self._path = str(path)
         if self._path != ":memory:":
             Path(self._path).parent.mkdir(parents=True, exist_ok=True)
-        # check_same_thread=False so the provider's background prefetch
+        # check_same_thread=False so callers from different host threads
         # thread can share the connection; access stays serialized by the
         # GIL for our tiny workloads.
         self._conn = sqlite3.connect(self._path, check_same_thread=False)

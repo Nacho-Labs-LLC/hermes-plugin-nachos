@@ -1,6 +1,6 @@
 """Nachos memory store seam — 5-method synchronous local interface.
 
-The manifest / prefetch / recall tiers sit ABOVE this interface and do
+The manifest / recall tiers sit ABOVE this interface and do
 not care which driver is underneath. Two drivers ship in v1:
 
   * SqliteStore (default) — stdlib sqlite3, fast indexed local store.

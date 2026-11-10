@@ -38,8 +38,8 @@ class MemoryStore(ABC):
     def search(self, query: str) -> List[str]:
         """Return candidate keys matching ``query`` (substring/lexical).
 
-        This is coarse candidate generation for the prefetch tier — the
-        Scorer does the fine ranking. Empty query -> empty list.
+        Used by nachos_memory_recall's query mode for fuzzy lookup.
+        Empty query -> empty list.
         """
 
     @abstractmethod

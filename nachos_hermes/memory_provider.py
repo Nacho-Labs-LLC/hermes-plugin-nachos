@@ -1,37 +1,42 @@
-"""Nachos memory provider — 3-tier manifest assembly.
+"""Nachos memory provider — 2-tier manifest assembly.
 
 Replaces always-on full memory injection (which has a hard char ceiling)
 with a bounded, scalable assembly:
 
   TIER 1  MANIFEST  — system_prompt_block(): a never-truncating table of
                       contents (title — summary, grouped by category).
-                      Scales with entry COUNT, not entry body size.
-  TIER 2  PREFETCH  — prefetch(query): relevance-ranked bodies injected for
-                      the upcoming turn (lexical TF-IDF default; semantic
-                      drop-in optional). Prefetched entries are marked ► in
-                      the manifest.
-  TIER 3  RECALL    — nachos_memory_recall tool: pull any entry on demand.
+                      Scales with entry COUNT, not entry body size. This
+                      is the ONLY thing injected unprompted, every turn.
+  TIER 2  RECALL    — nachos_memory_recall tool: pull any entry on demand,
+                      by key or by query. The agent decides when memory
+                      is relevant from the manifest's title/summary and
+                      asks for it explicitly.
 
-Storage is a local seam (SQLite default / flatfile option). The scorer is
-a seam too (lexical default / semantic opt-in). No LLM in the hot path;
-periodic summary self-correction is a separate parked cron
-(tools/correct_summaries.py).
+A prior design had a third, speculative "prefetch" tier that auto-injected
+ranked entry bodies every turn without being asked. It was removed: the
+ranking only scored title+summary text (not body), so it was a cheap
+heuristic guessing relevance blind, it cost a fixed context budget on
+every single turn regardless of whether the turn needed memory at all,
+and in practice it had no reliable way to prove it was ever used. The
+fix for "the agent doesn't always recognize when to recall" is writing
+better summaries (see nachos_memory_put's write-time quality gate below,
+and tools/correct_summaries.py for a periodic audit pass), not injecting
+unasked-for content speculatively.
+
+Storage is a local seam (SQLite default / flatfile option). No LLM in
+the hot path ever.
 
 Config (all under nachos.memory, all optional):
     nachos:
       memory:
         store: sqlite            # sqlite | flatfile
-        scorer: lexical          # lexical | semantic
-        semantic_provider: nachos  # nachos | sentence-transformers | openai
-        prefetch_top_n: 5
-        prefetch_char_budget: 1500
         manifest_char_budget: 1200
 
 Activate with:  memory.provider: nachos
 And disable built-in full injection:  memory.memory_enabled: false
 
 Slash commands:
-  /nachos-memory-status  — entry count, store kind, scorer, last prefetch
+  /nachos-memory-status  — entry count, store kind
   /nachos-memory-list    — render the manifest
 """
 
@@ -51,7 +56,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised outside Hermes
 
         pass
 
-from nachos_core.prefetch import get_scorer  # noqa: E402
+from nachos_core.quality import low_signal_reason  # noqa: E402
 from nachos_core.snapshots import SnapshotStore  # noqa: E402
 from nachos_core.store import get_store  # noqa: E402
 from nachos_core.store.md_store import slugify  # noqa: E402
@@ -61,26 +66,20 @@ logger = logging.getLogger(__name__)
 
 _DEFAULTS = {
     "store": "sqlite",
-    "scorer": "lexical",
-    "semantic_provider": "nachos",
-    "prefetch_top_n": 5,
-    "prefetch_char_budget": 1500,
     "manifest_char_budget": 1200,
 }
 
 
 class NachosMemoryProvider(MemoryProvider):
-    """3-tier manifest memory provider (manifest / prefetch / recall)."""
+    """2-tier manifest memory provider (manifest / recall)."""
 
     pre_compress_checkpoint_api_version = 2
 
     def __init__(self):
         self._store = None
-        self._scorer = None
         self._cfg = dict(_DEFAULTS)
         self._session_id = ""
         self._primary = True
-        self._last_prefetched: List[str] = []
         self._checkpoint_root: Optional[Path] = None
         self._checkpoint_digests: Dict[str, str] = {}
 
@@ -117,20 +116,10 @@ class NachosMemoryProvider(MemoryProvider):
             logger.error("Nachos memory store init failed (%s); disabling.", e)
             self._store = None
 
-        try:
-            self._scorer = get_scorer(
-                self._cfg["scorer"],
-                semantic_backend=self._cfg["semantic_provider"],
-            )
-        except Exception as e:
-            logger.warning("Nachos scorer %r failed (%s); using lexical.",
-                           self._cfg["scorer"], e)
-            self._scorer = get_scorer("lexical")
-
         logger.info(
             "Nachos memory provider initialized (session=%s, store=%s, "
-            "scorer=%s, primary=%s)",
-            self._session_id, store_kind, self._cfg["scorer"], self._primary,
+            "primary=%s)",
+            self._session_id, store_kind, self._primary,
         )
 
     def _apply_config(self, values: Dict[str, Any]) -> None:
@@ -165,19 +154,10 @@ class NachosMemoryProvider(MemoryProvider):
             logger.warning("Nachos setup config load failed: %s", e)
 
     def get_config_schema(self) -> List[Dict[str, Any]]:
-        """Expose the local storage and prefetch settings to Hermes setup UIs."""
+        """Expose the local storage settings to Hermes setup UIs."""
         return [
             {"key": "store", "description": "Durable memory store format.",
              "default": _DEFAULTS["store"], "choices": ["sqlite", "flatfile"]},
-            {"key": "scorer", "description": "How Nachos ranks memory entries for prefetch.",
-             "default": _DEFAULTS["scorer"], "choices": ["lexical", "semantic"]},
-            {"key": "semantic_provider", "description": "Embedding backend when semantic scoring is selected.",
-             "default": _DEFAULTS["semantic_provider"],
-             "choices": ["nachos", "sentence-transformers", "openai"]},
-            {"key": "prefetch_top_n", "description": "Maximum memory entries prefetched for a turn.",
-             "default": _DEFAULTS["prefetch_top_n"], "type": "int"},
-            {"key": "prefetch_char_budget", "description": "Maximum characters injected by turn prefetch.",
-             "default": _DEFAULTS["prefetch_char_budget"], "type": "int"},
             {"key": "manifest_char_budget", "description": "Maximum characters used by the durable-memory manifest.",
              "default": _DEFAULTS["manifest_char_budget"], "type": "int"},
         ]
@@ -218,48 +198,11 @@ class NachosMemoryProvider(MemoryProvider):
             return contract
         manifest = render_toc(
             entries,
-            prefetched=set(self._last_prefetched),
             char_budget=self._cfg["manifest_char_budget"],
         )
         return f"{contract}\n\n{manifest}" if manifest else contract
 
-    # -- TIER 2: prefetch --------------------------------------------------
-
-    def prefetch(self, query: str, *, session_id: str = "") -> str:
-        if not self._store or not self._scorer or not (query or "").strip():
-            return ""
-        try:
-            entries = self._store.list()
-            if not entries:
-                return ""
-            # coarse candidate narrowing via store.search, fall back to all
-            hits = set(self._store.search(query))
-            candidates = [e for e in entries if e[0] in hits] if hits else entries
-            keys = self._scorer.rank(
-                query, candidates, top_n=self._cfg["prefetch_top_n"]
-            )
-            self._last_prefetched = list(keys)
-            if not keys:
-                return ""
-            budget = self._cfg["prefetch_char_budget"]
-            titles = {e[0]: e[1] for e in entries}
-            lines = ["# Recalled memory (relevant to this turn)"]
-            used = len(lines[0])
-            for key in keys:
-                body = self._store.get(key) or ""
-                block = f"\n## {titles.get(key, key)}\n{body.strip()}"
-                if used + len(block) > budget:
-                    break
-                lines.append(block)
-                used += len(block)
-            return "\n".join(lines) if len(lines) > 1 else ""
-        except Exception as e:
-            logger.debug("Nachos prefetch failed: %s", e)
-            return ""
-
-    def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
-        # prefetch is cheap + synchronous; no background queue needed.
-        return
+    # -- TIER 2: recall + curation tools ------------------------------------
 
     def on_pre_compress(self, messages: List[Dict[str, Any]]) -> str:
         """Checkpoint the transcript before a fail-closed compression pass."""
@@ -280,8 +223,6 @@ class NachosMemoryProvider(MemoryProvider):
         )
         self._checkpoint_digests[self._session_id] = digest
         return f"checkpoint: {digest[:12]}"
-
-    # -- TIER 3: recall + curation tools -----------------------------------
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
         return [RECALL_SCHEMA, PUT_SCHEMA, REMOVE_SCHEMA]
@@ -319,11 +260,25 @@ class NachosMemoryProvider(MemoryProvider):
         if not title:
             return json.dumps({"error": "title is required"})
         body = (args.get("body") or "").strip()
-        # on-edit self-correcting summary (v1: no LLM): caller summary, else
-        # derive from first non-blank line of the body.
+        body_reason = low_signal_reason(body)
+        if body_reason:
+            return json.dumps({
+                "error": f"body is low-signal ({body_reason}); write real "
+                         "content, not a placeholder.",
+            })
+        # self-correcting summary (v1: no LLM): caller summary, else derive
+        # from the first non-blank line of the body.
         summary = (args.get("summary") or "").strip()
         if not summary:
             summary = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")
+        summary_reason = low_signal_reason(summary)
+        if summary_reason:
+            return json.dumps({
+                "error": f"summary is low-signal ({summary_reason}); this is "
+                         "the ONLY text the agent sees in the manifest for "
+                         "this entry without recalling it — write a real, "
+                         "keyword-dense summary.",
+            })
         category = (args.get("category") or "general").strip()
         key = slugify(title)
         try:
@@ -459,7 +414,9 @@ PUT_SCHEMA = {
         "Add or update a memory entry. key is derived from the title "
         "(slug). If summary is omitted it's taken from the first line of "
         "body — write body summary-first. category groups the entry in the "
-        "manifest."
+        "manifest. Both body and summary are rejected if low-signal (empty, "
+        "a placeholder like 'TODO'/'nothing', too short, or a single "
+        "repeated word) — write real, keyword-dense content."
     ),
     "parameters": {
         "type": "object",
@@ -493,14 +450,9 @@ REMOVE_SCHEMA = {
 def _make_status_handler(provider: NachosMemoryProvider):
     def _status(_raw_args: str) -> str:
         lines = [
-            "Nachos memory (3-tier manifest)",
+            "Nachos memory (2-tier manifest)",
             f"  store          : {provider._cfg['store']}",
-            f"  scorer         : {provider._cfg['scorer']}"
-            + (f" ({provider._cfg['semantic_provider']})"
-               if provider._cfg["scorer"] == "semantic" else ""),
             f"  entries        : {provider._entry_count()}",
-            f"  prefetch_top_n : {provider._cfg['prefetch_top_n']}",
-            f"  last_prefetched: {', '.join(provider._last_prefetched) or '-'}",
             f"  session        : {provider._session_id or '-'}",
         ]
         return "\n".join(lines)
@@ -525,7 +477,7 @@ def register(ctx) -> None:
     ctx.register_command(
         "nachos-memory-status",
         _make_status_handler(provider),
-        "Nachos memory status — store, scorer, entry count, last prefetch",
+        "Nachos memory status — store kind, entry count",
     )
     ctx.register_command(
         "nachos-memory-list",

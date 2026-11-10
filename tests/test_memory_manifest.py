@@ -1,8 +1,7 @@
 """Unit tests for the nachos_core memory-manifest spine (v1).
 
 Covers: store seam (SqliteStore + MDStore, behaviorally parametrized),
-MDStore hand-edit tolerance, LexicalScorer TF-IDF ranking, and the
-render_toc never-truncate invariant.
+MDStore hand-edit tolerance, and the render_toc never-truncate invariant.
 
 Run:
     cd ~/DEV/hermes-plugin-nachos
@@ -11,7 +10,6 @@ Run:
 
 import pytest
 
-from nachos_core.prefetch import LexicalScorer, get_scorer
 from nachos_core.store import MDStore, SqliteStore, get_store
 from nachos_core.store.md_store import slugify
 from nachos_core.toc import build_toc, render_toc
@@ -237,97 +235,6 @@ class TestMDStoreHandEdit:
 
 
 # ---------------------------------------------------------------------------
-# LexicalScorer — TF-IDF ranking
-# ---------------------------------------------------------------------------
-
-class TestLexicalScorer:
-    def _cands(self):
-        return [
-            ("git", "Deposco git", "worktree branches SSH remote", "deposco"),
-            ("flags", "Feature flags", "FeatureFlagService config", "deposco"),
-            ("news", "News digest", "TLDR email format", "prefs"),
-            ("angular", "Angular regression", "zoneless ngClass codemirror", "deposco"),
-        ]
-
-    def test_ranks_matching_entry_first(self):
-        sc = LexicalScorer()
-        out = sc.rank("worktree branches", self._cands(), top_n=5)
-        assert out[0] == "git"
-
-    def test_rare_term_wins(self):
-        # "codemirror" is unique to the angular entry
-        sc = LexicalScorer()
-        out = sc.rank("codemirror", self._cands(), top_n=5)
-        assert out[0] == "angular"
-
-    def test_top_n_respected(self):
-        sc = LexicalScorer()
-        # a query term shared by several -> multiple hits, cap to 2
-        cands = [
-            ("a", "Deposco one", "deposco stuff", "c"),
-            ("b", "Deposco two", "deposco things", "c"),
-            ("c", "Deposco three", "deposco items", "c"),
-        ]
-        out = sc.rank("deposco", cands, top_n=2)
-        assert len(out) == 2
-
-    def test_no_match_returns_empty(self):
-        sc = LexicalScorer()
-        assert sc.rank("zzzznomatch", self._cands(), top_n=5) == []
-
-    def test_empty_query_returns_empty(self):
-        sc = LexicalScorer()
-        assert sc.rank("", self._cands(), top_n=5) == []
-
-    def test_empty_candidates_returns_empty(self):
-        sc = LexicalScorer()
-        assert sc.rank("anything", [], top_n=5) == []
-
-    def test_get_scorer_lexical(self):
-        assert isinstance(get_scorer("lexical"), LexicalScorer)
-        assert isinstance(get_scorer(""), LexicalScorer)
-
-    def test_get_scorer_semantic_returns_scorer(self):
-        # semantic is implemented in phase 2; selecting it must not raise.
-        # It falls back to lexical at rank() time if the backend is absent.
-        from nachos_core.semantic import SemanticScorer
-        s = get_scorer("semantic")
-        assert isinstance(s, SemanticScorer)
-        # backend absent in test env -> graceful lexical fallback, no crash
-        out = s.rank("codemirror", [
-            ("git", "Deposco git", "worktree SSH", "dep"),
-            ("ng", "Angular regression", "zoneless codemirror", "dep"),
-        ], top_n=2)
-        assert out[0] == "ng"
-
-    def test_get_scorer_unknown_raises(self):
-        with pytest.raises(ValueError):
-            get_scorer("magic")
-
-
-class TestSemanticScorer:
-    def test_invalid_backend_raises(self):
-        from nachos_core.semantic import SemanticScorer
-        with pytest.raises(ValueError):
-            SemanticScorer(backend="pinecone")
-
-    def test_falls_back_to_lexical_when_backend_absent(self):
-        # nachos-embeddings CLI not present in test env -> lexical fallback
-        from nachos_core.semantic import SemanticScorer
-        s = SemanticScorer(backend="nachos")
-        cands = [
-            ("a", "Deposco git", "worktree branches SSH", "dep"),
-            ("b", "News digest", "TLDR email format", "pref"),
-        ]
-        assert s.rank("worktree", cands, top_n=2)[0] == "a"
-
-    def test_empty_query_returns_empty(self):
-        from nachos_core.semantic import SemanticScorer
-        s = SemanticScorer(backend="nachos")
-        assert s.rank("", [("a", "T", "s", "c")], top_n=2) == []
-
-
-# ---------------------------------------------------------------------------
 # render_toc — never-truncate invariant
 # ---------------------------------------------------------------------------
 
@@ -355,14 +262,6 @@ class TestRenderToc:
         out = render_toc(entries)
         # acat header appears before zcat (sorted)
         assert out.index("## acat") < out.index("## zcat")
-
-    def test_prefetch_marker(self):
-        entries = [("a", "Alpha", "sa", "c"), ("b", "Beta", "sb", "c")]
-        out = render_toc(entries, prefetched={"a"})
-        alpha_line = [line for line in out.splitlines() if "Alpha" in line][0]
-        beta_line = [line for line in out.splitlines() if "Beta" in line][0]
-        assert "\u25ba" in alpha_line
-        assert "\u25ba" not in beta_line
 
     def test_over_budget_shortens_not_omits(self):
         entries = self._many(40)   # long summaries, many entries

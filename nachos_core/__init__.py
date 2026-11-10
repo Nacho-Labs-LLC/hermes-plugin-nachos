@@ -18,7 +18,7 @@ from .compactor import (
     is_safe_cut,
     slide_window,
 )
-from .prefetch import LexicalScorer, Scorer, get_scorer
+from .quality import is_redundant_summary, low_signal_reason, shares_vocabulary
 from .snapshots import (
     Snapshot,
     SnapshotMeta,
@@ -61,6 +61,10 @@ __all__ = [
     "find_tool_pairs",
     "is_safe_cut",
     "slide_window",
+    # quality
+    "is_redundant_summary",
+    "low_signal_reason",
+    "shares_vocabulary",
     # snapshots
     "Snapshot",
     "SnapshotMeta",
@@ -71,10 +75,6 @@ __all__ = [
     "SqliteStore",
     "MDStore",
     "get_store",
-    # scorer seam
-    "Scorer",
-    "LexicalScorer",
-    "get_scorer",
     # manifest
     "build_toc",
     "render_toc",
