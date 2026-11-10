@@ -69,8 +69,17 @@ def test_decide_recommends_snapshot_for_aggressive():
     assert d.snapshot_recommended
 
 
-def test_decide_no_snapshot_for_light():
+def test_decide_recommends_snapshot_for_light_too():
+    # Prune/light are the zones that fire MOST OFTEN by design — they
+    # must also snapshot, since content they drop has no other recovery
+    # path. Only "none" (nothing happened) should skip it.
     b = calc_budget(155_000, 200_000)
+    d = decide(b)
+    assert d.snapshot_recommended
+
+
+def test_decide_no_snapshot_when_no_action():
+    b = calc_budget(10_000, 200_000)
     d = decide(b)
     assert not d.snapshot_recommended
 

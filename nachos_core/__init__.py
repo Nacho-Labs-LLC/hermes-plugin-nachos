@@ -2,6 +2,7 @@
 #
 # Pure Python, stdlib only. Does NOT import from hermes_* / agent.*.
 # All host wiring lives in the plugin (plugins/memory/nachos, etc.).
+from .archive import archive_dropped_messages
 from .budget import (
     Action,
     Budget,
@@ -38,6 +39,8 @@ from .types import (
 )
 
 __all__ = [
+    # archive
+    "archive_dropped_messages",
     # types
     "ContextEntry",
     "DurableFact",

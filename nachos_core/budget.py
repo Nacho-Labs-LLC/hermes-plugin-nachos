@@ -91,7 +91,16 @@ def calc_budget(current_usage: int, context_length: int,
 
 
 def decide(budget: Budget) -> CompactionDecision:
-    """Wrap a Budget in an actionable decision with reasoning + advice."""
+    """Wrap a Budget in an actionable decision with reasoning + advice.
+
+    snapshot_recommended is True for EVERY destructive action, not just
+    aggressive/emergency. Prune and light-sliding are the zones designed
+    to fire most often ("most turns handled by cheaper actions") — they
+    used to be the only actions with NO recovery path if the content
+    they dropped turned out to matter. Snapshotting is cheap (local gzip
+    write); there's no good reason the common case should be the
+    unprotected one.
+    """
     reasons = {
         "none":       "Below proactive-prune threshold; no action needed.",
         "prune":      "Yellow zone — drop stale tool results without LLM call.",
@@ -99,7 +108,7 @@ def decide(budget: Budget) -> CompactionDecision:
         "aggressive": "Red zone — sliding + summarization, snapshot first.",
         "emergency":  "Critical zone — emergency compaction, must snapshot.",
     }
-    snapshot_recommended = budget.action in ("aggressive", "emergency")
+    snapshot_recommended = budget.action != "none"
     return CompactionDecision(
         zone=budget.zone,
         action=budget.action,

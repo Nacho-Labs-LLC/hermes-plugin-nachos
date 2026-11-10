@@ -32,6 +32,16 @@ What this plugin does:
     mature code. Our value-add is the orchestration: graded action,
     tool-pair safety, snapshots, observability.
 
+  • NOTHING DISAPPEARS WITHOUT A RECOVERY PATH. Every destructive action
+    (prune AND slide, not just the rare aggressive/emergency summarize)
+    snapshots first, and the specific content being pruned/dropped is
+    additionally archived into the SAME memory store the nachos memory
+    plugin uses (category 'compaction-archive') — so it stays queryable
+    via nachos_memory_recall instead of just vanishing. Previously only
+    aggressive/emergency actions snapshotted, which meant the two zones
+    designed to fire MOST OFTEN (prune, slide) had zero recovery path —
+    backwards, since they're the common case, not the rare one.
+
 Config:
 
     context:
@@ -72,6 +82,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised outside Hermes
 
         pass
 
+from nachos_core.archive import archive_dropped_messages  # noqa: E402
 from nachos_core.budget import (  # noqa: E402
     BudgetThresholds,
     CompactionDecision,
@@ -106,6 +117,19 @@ class NachosContextEngine(ContextEngine):
         # this private value may be lowered for an auxiliary summarizer.
         self._compression_context_limit: Optional[int] = None
 
+        # Hermes core duck-types ContextEngine plugins against
+        # ContextCompressor's attribute surface in some call sites (e.g. the
+        # idle-compaction path reads `summary_target_ratio` unguarded — see
+        # https://github.com/NousResearch/hermes-agent/pull/88938). That
+        # attribute isn't part of the ContextEngine ABC, so it crashed here
+        # repeatedly until a local, uncommitted stopgap patched the HOST
+        # file — which kept getting lost on `hermes update`/reinstall
+        # because the fix lived outside this plugin's own lifecycle.
+        # Defining it here, with ContextCompressor's own default, closes
+        # the gap permanently from OUR side: it no longer matters whether
+        # the host has a guard or whether that guard survives an update.
+        self.summary_target_ratio: float = 0.20
+
         # Compaction params (override via config; sensible defaults)
         self._thresholds = BudgetThresholds()
         self._protect_first_n = 3
@@ -118,6 +142,11 @@ class NachosContextEngine(ContextEngine):
         self._snapshot_keep_labeled = True
         self._snapshot_store: Optional[SnapshotStore] = None
         self._session_id: str = ""
+
+        # Compaction-archive (shares the memory plugin's store/path so
+        # dropped content stays queryable instead of vanishing)
+        self._hermes_home: Optional[Path] = None
+        self._memory_store_kind: str = "sqlite"
 
         # Hermes' built-in for delegating summarization
         self._hermes_compressor = None
@@ -133,13 +162,19 @@ class NachosContextEngine(ContextEngine):
     # -- Lifecycle ---------------------------------------------------------
 
     def on_session_start(self, session_id: str, **kwargs) -> None:
-        from hermes_constants import get_hermes_home  # type: ignore
-
         self._session_id = session_id or ""
         self._load_config()
 
+        configured_home = kwargs.get("hermes_home")
+        if configured_home:
+            hermes_home = Path(configured_home)
+        else:
+            from hermes_constants import get_hermes_home  # type: ignore
+
+            hermes_home = Path(get_hermes_home())
+        self._hermes_home = hermes_home
+
         if self._snapshots_enabled and self._session_id:
-            hermes_home = Path(kwargs.get("hermes_home") or get_hermes_home())
             snap_root = hermes_home / "nachos" / "snapshots"
             self._snapshot_store = SnapshotStore(snap_root, self._session_id)
 
@@ -214,6 +249,15 @@ class NachosContextEngine(ContextEngine):
                 self._snapshot_keep = sk
             if isinstance(skl, bool):
                 self._snapshot_keep_labeled = skl
+
+            # Shares the memory plugin's store-kind setting (nachos.memory.store)
+            # so the compaction archive and the memory manifest read/write the
+            # exact same file.
+            store_kind = cfg_get(cfg, "nachos", "memory", "store")
+            if isinstance(store_kind, str) and store_kind.strip().lower() in (
+                "sqlite", "flatfile",
+            ):
+                self._memory_store_kind = store_kind.strip().lower()
         except Exception as e:
             logger.debug("Nachos engine config load failed: %s", e)
 
@@ -422,6 +466,7 @@ class NachosContextEngine(ContextEngine):
 
         if decision.action == "prune":
             result = drop_old_tool_results(messages, keep_recent=6)
+            self._archive(result.archived_messages, decision.action)
             self.compression_count += 1
             return result.messages
 
@@ -432,6 +477,7 @@ class NachosContextEngine(ContextEngine):
                 protect_tail=self._protect_last_n,
                 target_token_reduction=decision.target_token_reduction,
             )
+            self._archive(result.archived_messages, decision.action)
             self.compression_count += 1
             return result.messages
 
@@ -460,6 +506,21 @@ class NachosContextEngine(ContextEngine):
         )
         self.compression_count += 1
         return result.messages
+
+    def _archive(self, messages: List[Dict[str, Any]], action: str) -> None:
+        """Best-effort: persist dropped content into the shared memory store."""
+        if not messages or not self._hermes_home:
+            return
+        try:
+            archive_dropped_messages(
+                self._hermes_home,
+                self._session_id,
+                messages,
+                store_kind=self._memory_store_kind,
+                action=action,
+            )
+        except Exception as e:
+            logger.debug("Nachos compaction archive call failed: %s", e)
 
     # -- Status / observability -------------------------------------------
 

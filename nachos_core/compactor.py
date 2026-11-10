@@ -48,6 +48,11 @@ class CompactionResult:
     tool_results_pruned: int = 0
     pairs_preserved: int = 0
     notes: List[str] = field(default_factory=list)
+    # Copies of the ORIGINAL messages (role + full content, pre-stripping)
+    # that this action removed from the live context. The caller (context
+    # engine) archives these into the shared memory store instead of
+    # letting them vanish — see nachos_core/archive.py.
+    archived_messages: List[Dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -150,6 +155,12 @@ def drop_old_tool_results(messages: List[Dict[str, Any]],
 
     for idx in targets:
         original = result.messages[idx]
+        # Archive the original (role + content) before stripping it —
+        # this is the content that would otherwise just vanish.
+        result.archived_messages.append({
+            "role": original.get("role"),
+            "content": original.get("content"),
+        })
         # Build a stripped copy (don't mutate the input dict)
         stripped = dict(original)
         stripped["content"] = placeholder
@@ -253,6 +264,10 @@ def slide_window(messages: List[Dict[str, Any]],
         result.pairs_preserved += 1
 
     result.messages = [m for i, m in enumerate(messages) if i not in dropped]
+    result.archived_messages = [
+        {"role": messages[i].get("role"), "content": messages[i].get("content")}
+        for i in sorted(dropped)
+    ]
     result.tokens_freed = freed
     result.notes.append(
         f"Dropped {result.dropped_count} messages in {result.pairs_preserved} "
