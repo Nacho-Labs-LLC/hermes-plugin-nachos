@@ -274,17 +274,22 @@ class NachosContextEngine(ContextEngine):
         reported zone=green/action=none forever. Sessions grew unbounded
         until the provider hard-rejected the request at its token ceiling.
 
-        Fix: derive threshold_tokens immediately from context_length using
-        the light_compaction zone boundary (0.75, matches Hermes' own
-        default) — the same "context_length * threshold_percent" contract
-        every other ContextEngine implements in the base class. This makes
-        the engine correct standalone. set_compression_budget() is kept below
-        as an optional override for if/when Hermes core ever adopts that
-        push-based hook; it is no longer the only path to a working trigger.
+        First fix derived threshold_tokens from the light_compaction zone
+        boundary (0.75). That made the engine correct standalone, but it
+        also made the CHEAPEST zone unreachable: should_compress()'s own
+        gate (`tokens < threshold_tokens`) returns False below 75%, so by
+        the time the trigger ever fires, utilization is ALREADY at or past
+        the light_compaction boundary — the "most turns handled by the
+        cheap prune action" design (see module docstring) never got to run
+        prune in practice; it always landed straight on light/sliding or
+        worse. Deriving from proactive_prune (0.60, the FIRST real zone)
+        instead lets should_compress() open the gate early enough for every
+        zone — prune, light, aggressive, emergency — to actually fire in
+        the order the budget model intends, not just the back half of it.
         """
         self.context_length = context_length
         self._compression_context_limit = context_length or None
-        self.threshold_percent = self._thresholds.light_compaction
+        self.threshold_percent = self._thresholds.proactive_prune
         self.threshold_tokens = int(context_length * self.threshold_percent)
         if self._hermes_compressor is not None:
             try:
@@ -401,15 +406,19 @@ class NachosContextEngine(ContextEngine):
             )
         decision = decide(budget)
         if decision.action == "none":
-            # Hermes has declared pressure before Nachos' first zone. Retain
-            # the zone strategy for escalation, but start with its gentlest
-            # action rather than creating a second trigger boundary.
+            # Host declared pressure before Nachos' own first zone boundary
+            # (e.g. via set_compression_budget with a lower trigger than
+            # proactive_prune). Retain the zone strategy for escalation, but
+            # start with its gentlest action rather than creating a second
+            # trigger boundary. snapshot_recommended=True to stay consistent
+            # with decide()'s policy: every destructive action snapshots,
+            # no exceptions — this is still a destructive action.
             decision = CompactionDecision(
                 zone="yellow",
                 action="prune",
                 reason="Hermes compression trigger reached; pruning first.",
                 target_token_reduction=int(tokens * 0.15),
-                snapshot_recommended=False,
+                snapshot_recommended=True,
             )
         return budget, decision
 

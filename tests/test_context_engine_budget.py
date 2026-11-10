@@ -77,5 +77,9 @@ def test_update_model_self_derives_threshold_without_host_push(monkeypatch):
 
     assert engine.threshold_tokens > 0
     assert engine.threshold_percent > 0.0
-    # Matches the light_compaction zone boundary (host default parity: 0.75).
-    assert engine.threshold_tokens == int(1_000_000 * engine._thresholds.light_compaction)
+    # Matches the proactive_prune zone boundary (0.60) — the FIRST real
+    # zone, not light_compaction (0.75). Deriving from the mid-tier
+    # boundary made should_compress()'s own gate unreachable below 75%,
+    # which meant the cheap "prune" zone could never actually fire in
+    # practice (see update_model()'s docstring for the full story).
+    assert engine.threshold_tokens == int(1_000_000 * engine._thresholds.proactive_prune)

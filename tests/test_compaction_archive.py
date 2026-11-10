@@ -111,6 +111,32 @@ class TestEngineSummaryTargetRatioGuard:
 
 
 class TestEngineArchivesDroppedContent:
+    def test_prune_zone_is_reachable_end_to_end(self, tmp_path, monkeypatch):
+        """Regression test: update_model() used to derive threshold_tokens
+        from light_compaction (0.75), which made should_compress()'s own
+        gate unreachable below 75% — the cheap prune zone (0.60-0.75)
+        could never fire through the normal compress() path. Confirms it
+        does now."""
+        module = _load_engine(monkeypatch)
+        engine = module.NachosContextEngine()
+        engine.on_session_start("session-prune-1", hermes_home=str(tmp_path))
+        engine.update_model("test-main", 200_000)
+
+        messages = [_msg("user", "1")] + [
+            _msg("tool", f"old result {i} " * 50, tool_call_id=f"t{i}")
+            for i in range(10)
+        ]
+        # 125k/200k = 0.625 -> yellow/prune zone (0.60-0.75).
+        assert engine.should_compress(125_000)
+        out = engine.compress(messages, current_tokens=125_000)
+        assert engine._last_decision.zone == "yellow"
+        assert engine._last_decision.action == "prune"
+        assert len(out) == len(messages)  # prune blanks content, keeps shape
+
+        # Prune is a destructive action — must snapshot too (no exceptions).
+        snaps = SnapshotStore(tmp_path / "nachos" / "snapshots", "session-prune-1").list()
+        assert len(snaps) >= 1
+
     def test_light_action_archives_and_snapshots(self, tmp_path, monkeypatch):
         module = _load_engine(monkeypatch)
         engine = module.NachosContextEngine()
@@ -122,7 +148,6 @@ class TestEngineArchivesDroppedContent:
             + [_msg("user", f"middle filler {i} " * 50) for i in range(10)]
             + [_msg("assistant", "tail 1"), _msg("user", "tail 2")]
         )
-        # Tuned for the pre-zone-fix threshold (light_compaction, 0.75):
         # 160k/200k = 0.80 -> orange/light zone (between 0.75 and 0.85).
         out = engine.compress(messages, current_tokens=160_000)
         assert len(out) <= len(messages)
