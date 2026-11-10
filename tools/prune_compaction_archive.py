@@ -31,7 +31,6 @@ To schedule (example, nightly), point a Hermes cron at:
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 import time
 from pathlib import Path
@@ -41,34 +40,16 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from nachos_core.archive import parse_archive_timestamp as parse_timestamp  # noqa: E402
 from nachos_core.store import get_store  # noqa: E402
 
 _CATEGORY = "compaction-archive"
-# Matches the timestamp nachos_core/archive.py embeds in the title:
-# "Compaction archive: <session> @ 2026-11-06 12:34:56"
-_TS_RE = re.compile(r"@ (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})$")
 
 
 def _default_path(store_kind: str) -> Path:
     from hermes_constants import get_hermes_home  # type: ignore
     base = Path(get_hermes_home()) / "nachos"
     return base / ("memory.md" if store_kind == "flatfile" else "memory.db")
-
-
-def parse_timestamp(title: str) -> float:
-    """Extract the epoch seconds embedded in the title, or 0.0 if absent.
-
-    0.0 (oldest possible) is the safe default for a title that doesn't
-    match the expected shape — such an entry should look ancient and
-    get swept rather than silently surviving forever.
-    """
-    m = _TS_RE.search(title or "")
-    if not m:
-        return 0.0
-    try:
-        return time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
-    except ValueError:
-        return 0.0
 
 
 

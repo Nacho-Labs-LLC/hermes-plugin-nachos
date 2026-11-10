@@ -82,7 +82,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised outside Hermes
 
         pass
 
-from nachos_core.archive import archive_dropped_messages  # noqa: E402
+from nachos_core.archive import archive_dropped_messages, archive_stats  # noqa: E402
 from nachos_core.budget import (  # noqa: E402
     BudgetThresholds,
     CompactionDecision,
@@ -542,6 +542,11 @@ class NachosContextEngine(ContextEngine):
         if self._snapshot_store:
             with contextlib.suppress(Exception):
                 base["nachos_snapshot_count"] = len(self._snapshot_store.list())
+        if self._hermes_home:
+            with contextlib.suppress(Exception):
+                stats = archive_stats(self._hermes_home, self._memory_store_kind)
+                base["nachos_archive_count"] = stats["count"]
+                base["nachos_archive_oldest_days"] = stats["oldest_days"]
         return base
 
     # -- Snapshot tools (exposed to agent) --------------------------------

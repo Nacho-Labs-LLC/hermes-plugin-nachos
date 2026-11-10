@@ -14,6 +14,7 @@ compaction itself. Pure stdlib, no LLM.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -25,6 +26,27 @@ logger = logging.getLogger(__name__)
 _MAX_BODY_CHARS = 4000
 _MAX_MSG_CHARS = 500
 _CATEGORY = "compaction-archive"
+# Matches the timestamp this module embeds in the title:
+# "Compaction archive: <session> @ 2026-11-06 12:34:56"
+_TS_RE = re.compile(r"@ (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})$")
+
+
+def parse_archive_timestamp(title: str) -> float:
+    """Extract the epoch seconds embedded in an archive title, or 0.0.
+
+    0.0 (oldest possible) is the safe default for a title that doesn't
+    match the expected shape — such an entry should look ancient and
+    get swept/flagged rather than silently surviving forever. Shared by
+    archive_stats() here and tools/prune_compaction_archive.py so both
+    agree on what "age" means for the exact same title format.
+    """
+    m = _TS_RE.search(title or "")
+    if not m:
+        return 0.0
+    try:
+        return time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+    except ValueError:
+        return 0.0
 
 
 def _content_text(content: Any) -> str:
@@ -101,3 +123,40 @@ def archive_dropped_messages(
     except Exception as e:
         logger.debug("Nachos compaction archive failed: %s", e)
         return None
+
+
+def archive_stats(hermes_home: Path, store_kind: str = "sqlite") -> Dict[str, Any]:
+    """Count + age range of compaction-archive entries. Never raises.
+
+    Observability for the hygiene loop: lets a status command answer
+    "how many archive entries exist and how old is the oldest one" so
+    retention defaults (tools/prune_compaction_archive.py's --keep /
+    --max-age-days) can be tuned from real numbers instead of guesses.
+    """
+    try:
+        path = resolve_store_path(Path(hermes_home), store_kind)
+        store = get_store(store_kind, path)
+        try:
+            entries = store.list()
+        finally:
+            if hasattr(store, "close"):
+                store.close()
+    except Exception as e:
+        logger.debug("Nachos archive_stats failed: %s", e)
+        return {"count": 0, "oldest_days": None, "newest_days": None}
+
+    archive = [e for e in entries if e[3] == _CATEGORY]
+    if not archive:
+        return {"count": 0, "oldest_days": None, "newest_days": None}
+
+    now = time.time()
+    ages = []
+    for (_key, title, _summary, _category) in archive:
+        ts = parse_archive_timestamp(title)
+        ages.append((now - ts) / 86400 if ts else float("inf"))
+    finite_ages = [a for a in ages if a != float("inf")]
+    return {
+        "count": len(archive),
+        "oldest_days": round(max(finite_ages), 1) if finite_ages else None,
+        "newest_days": round(min(finite_ages), 1) if finite_ages else None,
+    }

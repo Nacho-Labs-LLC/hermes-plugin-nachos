@@ -56,6 +56,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised outside Hermes
 
         pass
 
+from nachos_core.archive import archive_stats  # noqa: E402
 from nachos_core.quality import low_signal_reason  # noqa: E402
 from nachos_core.snapshots import SnapshotStore  # noqa: E402
 from nachos_core.store import get_store  # noqa: E402
@@ -82,6 +83,7 @@ class NachosMemoryProvider(MemoryProvider):
         self._primary = True
         self._checkpoint_root: Optional[Path] = None
         self._checkpoint_digests: Dict[str, str] = {}
+        self._hermes_home: Optional[Path] = None
 
     @property
     def name(self) -> str:
@@ -106,6 +108,7 @@ class NachosMemoryProvider(MemoryProvider):
         mem_dir = hermes_home / "nachos"
         mem_dir.mkdir(parents=True, exist_ok=True)
         self._checkpoint_root = mem_dir / "snapshots"
+        self._hermes_home = hermes_home
 
         store_kind = self._cfg["store"]
         path = mem_dir / ("memory.md" if store_kind == "flatfile" else "memory.db")
@@ -386,6 +389,11 @@ class NachosMemoryProvider(MemoryProvider):
         except Exception:
             return 0
 
+    def _archive_stats(self) -> Dict[str, Any]:
+        if not self._hermes_home:
+            return {"count": 0, "oldest_days": None, "newest_days": None}
+        return archive_stats(self._hermes_home, self._cfg["store"])
+
 
 # ---------------------------------------------------------------------------
 # Tool schemas
@@ -449,10 +457,14 @@ REMOVE_SCHEMA = {
 
 def _make_status_handler(provider: NachosMemoryProvider):
     def _status(_raw_args: str) -> str:
+        stats = provider._archive_stats()
         lines = [
             "Nachos memory (2-tier manifest)",
             f"  store          : {provider._cfg['store']}",
             f"  entries        : {provider._entry_count()}",
+            f"  compaction-archive entries : {stats['count']}"
+            + (f" (oldest {stats['oldest_days']}d, newest {stats['newest_days']}d)"
+               if stats["count"] else ""),
             f"  session        : {provider._session_id or '-'}",
         ]
         return "\n".join(lines)
@@ -477,7 +489,7 @@ def register(ctx) -> None:
     ctx.register_command(
         "nachos-memory-status",
         _make_status_handler(provider),
-        "Nachos memory status — store kind, entry count",
+        "Nachos memory status — store kind, entry count, compaction-archive age/count",
     )
     ctx.register_command(
         "nachos-memory-list",

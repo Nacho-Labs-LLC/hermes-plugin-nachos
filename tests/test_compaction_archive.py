@@ -12,7 +12,7 @@ import sys
 import types
 from pathlib import Path
 
-from nachos_core.archive import archive_dropped_messages, digest_messages
+from nachos_core.archive import archive_dropped_messages, archive_stats, digest_messages
 from nachos_core.snapshots import SnapshotStore
 from nachos_core.store import get_store
 
@@ -97,6 +97,41 @@ def _load_engine(monkeypatch):
     return module
 
 
+class TestArchiveStats:
+    def test_empty_store_returns_zero(self, tmp_path):
+        stats = archive_stats(tmp_path)
+        assert stats == {"count": 0, "oldest_days": None, "newest_days": None}
+
+    def test_counts_only_compaction_archive_category(self, tmp_path):
+        archive_dropped_messages(tmp_path, "s1", [_msg("tool", "dropped content here")])
+        store = get_store("sqlite", tmp_path / "nachos" / "memory.db")
+        store.put("curated", title="Curated entry", summary="not archive",
+                  category="deposco", body="not archive, don't count me")
+        stats = archive_stats(tmp_path)
+        assert stats["count"] == 1
+
+    def test_oldest_and_newest_reported_in_days(self, tmp_path):
+        import time as _time
+
+        store = get_store("sqlite", tmp_path / "nachos" / "memory.db")
+        new_ts = _time.strftime("%Y-%m-%d %H:%M:%S", _time.gmtime())
+        old_ts = _time.strftime(
+            "%Y-%m-%d %H:%M:%S", _time.gmtime(_time.time() - 10 * 86400),
+        )
+        store.put("k1", title=f"Compaction archive: s1 @ {new_ts}",
+                  summary="recent", category="compaction-archive", body="x content here")
+        store.put("k2", title=f"Compaction archive: s2 @ {old_ts}",
+                  summary="stale", category="compaction-archive", body="y content here")
+        stats = archive_stats(tmp_path)
+        assert stats["count"] == 2
+        assert stats["newest_days"] < 1
+        assert 9 < stats["oldest_days"] < 11
+
+    def test_never_raises_on_bad_hermes_home(self):
+        stats = archive_stats(Path("/nonexistent-root-xyz/does/not/exist"))
+        assert stats == {"count": 0, "oldest_days": None, "newest_days": None}
+
+
 class TestEngineSummaryTargetRatioGuard:
     def test_engine_defines_summary_target_ratio_itself(self, monkeypatch):
         """Regression test for the recurring AttributeError crash: Hermes
@@ -163,3 +198,7 @@ class TestEngineArchivesDroppedContent:
         entries = store.list()
         archive_entries = [e for e in entries if e[3] == "compaction-archive"]
         assert len(archive_entries) >= 1
+
+        status = engine.get_status()
+        assert status["nachos_archive_count"] >= 1
+        assert status["nachos_archive_oldest_days"] is not None

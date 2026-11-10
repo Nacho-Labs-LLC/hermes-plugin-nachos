@@ -92,3 +92,19 @@ class TestProviderWriteGate:
         })
         assert "error" in out
         assert "low-signal" in out
+
+    def test_status_surfaces_compaction_archive_stats(self, tmp_path):
+        from nachos_core.archive import archive_dropped_messages
+
+        provider = self._provider(tmp_path)
+        archive_dropped_messages(
+            tmp_path, "s1", [{"role": "tool", "content": "dropped output" * 5}],
+        )
+        stats = provider._archive_stats()
+        assert stats["count"] == 1
+        assert stats["newest_days"] is not None
+
+    def test_archive_stats_empty_before_any_compaction(self, tmp_path):
+        provider = self._provider(tmp_path)
+        stats = provider._archive_stats()
+        assert stats["count"] == 0
