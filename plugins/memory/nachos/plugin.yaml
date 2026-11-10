@@ -1,5 +1,5 @@
 name: nachos
-version: 0.4.0
+version: 0.6.0
 description: "Nachos memory — 2-tier manifest assembly (bounded always-on manifest + on-demand recall). Store seam (sqlite/flatfile). No char ceiling, no LLM in the hot path."
 hooks:
   - on_memory_write
