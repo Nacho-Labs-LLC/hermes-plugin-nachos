@@ -68,6 +68,8 @@ logger = logging.getLogger(__name__)
 _DEFAULTS = {
     "store": "sqlite",
     "manifest_char_budget": 1200,
+    "remote_url": "",
+    "remote_token": "",
 }
 
 
@@ -111,10 +113,16 @@ class NachosMemoryProvider(MemoryProvider):
         self._hermes_home = hermes_home
 
         store_kind = self._cfg["store"]
-        path = mem_dir / ("memory.md" if store_kind == "flatfile" else "memory.db")
+        mem_path: Any
+        extra_kwargs: Dict[str, Any] = {}
+        if store_kind == "remote":
+            mem_path = self._cfg["remote_url"]
+            extra_kwargs = {"token": self._cfg["remote_token"]}
+        else:
+            mem_path = mem_dir / ("memory.md" if store_kind == "flatfile" else "memory.db")
 
         try:
-            self._store = get_store(store_kind, path)
+            self._store = get_store(store_kind, mem_path, **extra_kwargs)
         except Exception as e:
             logger.error("Nachos memory store init failed (%s); disabling.", e)
             self._store = None
@@ -160,9 +168,14 @@ class NachosMemoryProvider(MemoryProvider):
         """Expose the local storage settings to Hermes setup UIs."""
         return [
             {"key": "store", "description": "Durable memory store format.",
-             "default": _DEFAULTS["store"], "choices": ["sqlite", "flatfile"]},
+             "default": _DEFAULTS["store"], "choices": ["sqlite", "flatfile", "remote"]},
             {"key": "manifest_char_budget", "description": "Maximum characters used by the durable-memory manifest.",
              "default": _DEFAULTS["manifest_char_budget"], "type": "int"},
+            {"key": "remote_url", "description": "nachos-server base URL. Required when store='remote'.",
+             "default": _DEFAULTS["remote_url"], "type": "str"},
+            {"key": "remote_token", "description": "Bearer token for nachos-server. Required when store='remote'. "
+             "Issued via nachos-server's admin CLI, never shared/checked into config files meant for version control.",
+             "default": _DEFAULTS["remote_token"], "type": "str", "secret": True},
         ]
 
     def save_config(self, values: Dict[str, Any], hermes_home: str) -> None:
