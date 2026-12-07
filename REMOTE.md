@@ -16,6 +16,8 @@ MCP: `MCP_SEMANTIC_STORAGE=remote MCP_SEMANTIC_REMOTE_HOME=/absolute/disposable/
 
 ## Tool contract
 
+Exact owner-alias lookup uses GET `/v2/aliases?key=` with one URL-encoded value, not a path segment. This preserves valid `.`/`..`, literal percent sequences, slashes, plus/space and case exactly through URL parsers. Missing/empty/duplicate/extra query parameters return400. The existing alias-path route remains for ordinary aliases; use query form for arbitrary keys. No key normalization or UUID/custody change.
+
 Both expose `nachos_remote` with `{operation,arguments}`:
 
 | operation | arguments |

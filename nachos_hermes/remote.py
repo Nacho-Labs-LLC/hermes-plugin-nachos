@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 MAX_RESPONSE = 32 * 1024 * 1024
 MAX_REQUEST = 262144
@@ -195,7 +195,7 @@ class RemoteClient:
             return self._entry(operation, args)
         if operation == "alias":
             self._fields(args, {"key"})
-            return self.request("GET", "/v2/aliases/" + quote(args["key"], safe=""))
+            return self.request("GET", "/v2/aliases?" + urlencode({"key": args["key"]}))
         if operation == "search":
             self._fields(args, {"q", "limit"})
             return self.request("GET", "/v2/search?" + urlencode(args))
