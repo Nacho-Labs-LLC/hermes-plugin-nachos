@@ -579,7 +579,15 @@ class NachosMemoryProvider(MemoryProvider):
         schemas = [recall_schema, PUT_SCHEMA, REMOVE_SCHEMA]
         if shared:
             schemas = [with_scope(s) for s in schemas]
-        return [*schemas, HISTORY_SCHEMA, RECONCILE_SCHEMA]
+        schemas = [*schemas, HISTORY_SCHEMA, RECONCILE_SCHEMA]
+        if self._hermes_home is None:
+            # Hermes snapshots dispatch routes BEFORE initialize supplies the profile.
+            # Advertise both modes without reading config/secrets or opening clients.
+            # After initialization, tool injection remains specific to the bound mode.
+            from .remote import REMOTE_SCHEMA
+
+            schemas.append(REMOTE_SCHEMA)
+        return schemas
 
     def handle_tool_call(self, tool_name: str, args: dict[str, Any], **kwargs: Any) -> str:
         if self._remote is None:
