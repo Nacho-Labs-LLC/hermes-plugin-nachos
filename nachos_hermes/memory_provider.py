@@ -89,6 +89,7 @@ class NachosMemoryProvider(MemoryProvider):
     pre_compress_checkpoint_api_version = 2
 
     def __init__(self) -> None:
+        self._remote: Any = None
         self._service: MemoryService | None = None
         self._cfg: dict[str, Any] = dict(DEFAULTS)
         self._session_id = ""
@@ -115,6 +116,27 @@ class NachosMemoryProvider(MemoryProvider):
         self._primary = kwargs.get("agent_context", "primary") == "primary"
         hermes_home = self._resolve_home(kwargs.get("hermes_home"))
         self._hermes_home = hermes_home
+        # Inspect opt-in ONLY in the explicitly bound profile, before legacy/global config.
+        config_path = hermes_home / "nachos" / "config.json"
+        try:
+            values = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            values = {}
+        if not isinstance(values, dict):
+            values = {}
+        mode = values.get("mode", "local")
+        if mode not in ("local", "remote"):
+            raise ValueError("Unknown Nachos memory mode")
+        if mode == "remote":
+            from .remote import RemoteClient
+
+            self._remote = RemoteClient(hermes_home, values)
+            self._checkpoint_root = hermes_home / "nachos" / "snapshots"
+            redactor = hermes_redactor()
+            if redactor is None:
+                raise RuntimeError("Remote mode requires Hermes redactor")
+            self._redact = redactor
+            return  # no local store, embedder, manifest hydration, capture or reindex
         self._load_config(hermes_home)
         mem_dir = hermes_home / "nachos"
         mem_dir.mkdir(parents=True, exist_ok=True)
@@ -229,10 +251,21 @@ class NachosMemoryProvider(MemoryProvider):
 
     def get_config_schema(self) -> list[dict[str, Any]]:
         """Expose the local settings to Hermes setup UIs (no secrets)."""
-        return [dict(field, default=DEFAULTS[field["key"]]) for field in CONFIG_SCHEMA]
+        from .remote import REMOTE_CONFIG_SCHEMA
+
+        return [
+            dict(field, default=DEFAULTS[field["key"]]) for field in CONFIG_SCHEMA
+        ] + REMOTE_CONFIG_SCHEMA
 
     def save_config(self, values: dict[str, Any], hermes_home: str) -> None:
         """Persist setup values under the active profile without touching config.yaml."""
+        if values.get("mode", "local") not in ("local", "remote"):
+            raise ValueError("Unknown Nachos memory mode")
+        if values.get("mode") == "remote":
+            from .remote import save_remote_config
+
+            save_remote_config(Path(hermes_home), values)
+            return
         selected = {key: values[key] for key in DEFAULTS if key in values}
         self._apply_config(selected)
 
@@ -248,6 +281,18 @@ class NachosMemoryProvider(MemoryProvider):
     # -- manifest ----------------------------------------------------------
 
     def system_prompt_block(self) -> str:
+        if self._remote is not None:
+            return (
+                "# Nachos remote v2 memory\n"
+                "Use nachos_remote for fresh authenticated recall and explicit writes. "
+                "Private by default; sharing requires owner promotion. Shared references are UUIDs; "
+                "aliases refer only to your own entries. Server orders search; cosine rank is not "
+                "confidence or local threshold parity. No content is frozen in this prompt. "
+                "History/revert/reconciliation/provenance/atomic batch/idempotency keys are unsupported. "
+                "Timeout writes can have unknown outcomes: read canonical ID/own alias before retry. "
+                "USER/SOUL/skills/capture/checkpoints remain local; do not upload them. "
+                "Previously returned transcript text cannot be retroactively revoked."
+            )
         abstain_mode = self._cfg.get("abstention", "hint")
         recall_hint = (
             " (if it returns `no_confident_match: true`, treat listed entries as "
@@ -333,8 +378,13 @@ class NachosMemoryProvider(MemoryProvider):
         self._checkpoint_digests[self._session_id] = (digest, meta.id)
         return self._compress_note(meta.id)
 
-    @staticmethod
-    def _compress_note(checkpoint_id: str) -> str:
+    def _compress_note(self, checkpoint_id: str) -> str:
+        if self._remote is not None:
+            return (
+                f"Pre-compression transcript retained in profile-local Nachos checkpoint {checkpoint_id}. "
+                "Remote history search is unsupported; retain exact recovery details in the summary. "
+                "The checkpoint was not uploaded."
+            )
         return (
             f"The full pre-compression transcript was saved as Nachos checkpoint "
             f"{checkpoint_id}. The summary does not need to preserve exact details "
@@ -417,6 +467,8 @@ class NachosMemoryProvider(MemoryProvider):
     # -- slash-command text (rendering lives in commands.py) ---------------
 
     def status_text(self) -> str:
+        if self._remote is not None:
+            return "Nachos remote v2; use nachos_remote capabilities/stats for fresh authenticated status."
         return commands.status_text(
             self._service,
             self._cfg,
@@ -426,15 +478,23 @@ class NachosMemoryProvider(MemoryProvider):
         )
 
     def changes_text(self, key: str = "") -> str:
+        if self._remote is not None:
+            return "Unsupported in remote mode: history/provenance."
         return commands.changes_text(self._service, key)
 
     def revert_text(self, handle: str) -> str:
+        if self._remote is not None:
+            return "Unsupported in remote mode: revert."
         return commands.revert_text(self._service, handle)
 
     def audit_text(self, older_than_days: float = 30) -> str:
+        if self._remote is not None:
+            return "Unsupported in remote mode: local hygiene/provenance."
         return commands.audit_text(self._service, older_than_days)
 
     def inbox_text(self, raw_args: str = "") -> str:
+        if self._remote is not None:
+            return "Unsupported in remote mode: capture/reconciliation."
         return commands.inbox_text(self._service, raw_args, self._queued_captures)
 
     # -- session lineage ---------------------------------------------------
@@ -490,11 +550,28 @@ class NachosMemoryProvider(MemoryProvider):
 
     def backup_paths(self) -> list[str]:
         """Shared-store directory when it lives outside HERMES_HOME. No init, no network."""
+        if self._remote is not None:
+            return []
         return backup_paths()
 
     # -- tools -------------------------------------------------------------
 
+    def prefetch(self, query: str, *, session_id: str = "") -> str:
+        """Remote recall is fresh per request; never queue/cache private content."""
+        if self._remote is None:
+            return ""
+        from .remote import RemoteError
+
+        try:
+            return json.dumps(self._remote.call("search", {"q": query, "limit": 5}))
+        except RemoteError as error:
+            return json.dumps({"error": error.code})
+
     def get_tool_schemas(self) -> list[dict[str, Any]]:
+        if self._remote is not None:
+            from .remote import REMOTE_SCHEMA
+
+            return [REMOTE_SCHEMA]
         shared = bool(self._service and SHARED in self._service.scopes)
         recall_schema = (
             RECALL_SCHEMA if self._cfg.get("abstention", "hint") == "on" else RECALL_SCHEMA_HINT
@@ -505,6 +582,21 @@ class NachosMemoryProvider(MemoryProvider):
         return [*schemas, HISTORY_SCHEMA, RECONCILE_SCHEMA]
 
     def handle_tool_call(self, tool_name: str, args: dict[str, Any], **kwargs: Any) -> str:
+        if self._remote is None:
+            return self._handle_local_tool_call(tool_name, args)
+        from .remote import tool_call
+
+        if kwargs.get("hermes_home") and (
+            self._hermes_home is None
+            or Path(kwargs["hermes_home"]).resolve() != self._hermes_home.resolve()
+        ):
+            return json.dumps({"error": "profile_mismatch"})
+        safe_args = dict(args)
+        if args.get("operation") in ("put", "multi_put"):
+            safe_args = json.loads(self._redact(json.dumps(args)))
+        return tool_call(self._remote, self._primary, tool_name, safe_args)
+
+    def _handle_local_tool_call(self, tool_name: str, args: dict[str, Any]) -> str:
         if tool_name == "nachos_history_search":
             return memory_tools.history(
                 args,
