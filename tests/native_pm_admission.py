@@ -111,6 +111,30 @@ def main() -> None:
     selected = Path(facts["packages"]["venv"]["environment"]).resolve()
     assert selected.is_relative_to(home / "installs"), selected
     python = selected / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    show = subprocess.check_output(
+        [sys.executable, "-m", "hermes_cli.main", "plugins", "show", "nachos"],
+        cwd=core,
+        env=env,
+        text=True,
+        timeout=90,
+    )
+    print(show, flush=True)
+    show_path = home / "release-identity-cli-show.txt"
+    show_path.write_text(show, encoding="utf-8")
+    subprocess.run(
+        [
+            str(python),
+            str(Path(__file__).with_name("release_identity.py")),
+            "--source",
+            str(home / "plugins/nachos"),
+            "--cli-show",
+            str(show_path),
+        ],
+        cwd=home,
+        env=env,
+        check=True,
+        timeout=90,
+    )
     subprocess.run(
         [
             str(python),
