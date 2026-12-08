@@ -129,7 +129,7 @@ def test_relocated_transitive_records_preserve_original_artifact_custody():
     Not the intermediate isolation checkpoint, which already had browser drift.
     The standalone virtual projects/editable runtime and new pip/setuptools are
     excluded explicitly; adding/removing/upgrading any other record must fail.
-    This is self-contained in sdists/CI; no network or local Git history needed.
+    This is self-contained in source CI; no network or local Git history needed.
     """
     import hashlib  # noqa: PLC0415 -- test-only lock oracle
     import json  # noqa: PLC0415 -- test-only lock oracle
