@@ -213,12 +213,17 @@ Optional OpenAI-compatible embeddings send recall queries and memory titles, sum
 ## Development
 
 ```bash
-uv sync --group dev            # pinned dev tools, package installed editable
+uv sync --frozen --project tests/contributor-tooling # frozen tools + editable package
 bash scripts/check.sh          # ruff, vulture, xenon, pylint duplicate-code, mypy, pytest
 bash scripts/install-hooks.sh  # run the gate before every commit
+
+# Required real-browser release gate, isolated from the runtime workspace:
+uv sync --frozen --project tests/browser-tooling
+uv run --frozen --project tests/browser-tooling python -m playwright install chromium
+bash scripts/browser_gate.sh   # uses the same frozen project; fails on skipped/empty tests
 ```
 
-`test_memory_entry_point_loads_a_callable` reads installed entry points, so install the package first (`uv sync` or `pip install .`). Design: [docs/architecture.md](docs/architecture.md). Benchmarks: [docs/benchmark.md](docs/benchmark.md).
+All contributor tools are standalone non-workspace projects: the runtime root has no contributor dependency groups. The contributor frozen sync installs Nachos editable too, as required by `test_memory_entry_point_loads_a_callable`. `scripts/check.sh` uses that interpreter, not a host/root virtualenv. To require both standards and browser coverage, run `NACHOS_REQUIRE_BROWSER=1 bash scripts/check.sh`. Design: [docs/architecture.md](docs/architecture.md). Benchmarks: [docs/benchmark.md](docs/benchmark.md).
 
 ## License
 

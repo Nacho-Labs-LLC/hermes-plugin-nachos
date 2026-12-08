@@ -12,7 +12,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-PY="${NACHOS_BROWSER_PYTHON:-python}"
+# The standalone frozen project must not join Hermes' runtime workspace.
+if [ -z "${NACHOS_BROWSER_PYTHON:-}" ]; then
+    command -v uv >/dev/null 2>&1 || { echo "uv is required for frozen browser tooling" >&2; exit 2; }
+    uv sync --frozen --project "$ROOT/tests/browser-tooling"
+fi
+PY="${NACHOS_BROWSER_PYTHON:-$ROOT/tests/browser-tooling/.venv/bin/python}"
 export NACHOS_REQUIRE_BROWSER=1
 
 fail() {
@@ -22,7 +27,11 @@ fail() {
 
 command -v "$PY" >/dev/null 2>&1 || fail "interpreter '$PY' not found (set NACHOS_BROWSER_PYTHON)"
 "$PY" -c "import playwright, pytest" >/dev/null 2>&1 \
-    || fail "'$PY' lacks playwright and/or pytest (pip install --group browser; pip install pytest)"
+    || fail "'$PY' lacks playwright and/or pytest (uv sync --frozen --project tests/browser-tooling)"
+"$PY" - <<'PYEOF' || fail "browser tooling must use secure Playwright 1.64.1"
+from importlib.metadata import version
+assert version("playwright") == "1.64.1"
+PYEOF
 "$PY" - <<'PYEOF' || fail "chromium is not installed or PLAYWRIGHT_BROWSERS_PATH is wrong (python -m playwright install chromium)"
 import pathlib, sys
 from playwright.sync_api import sync_playwright
