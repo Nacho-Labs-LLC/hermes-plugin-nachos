@@ -66,18 +66,46 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
-      # playwright and its transitive deps (pyee, greenlet, typing-extensions) come from uv.lock via
-      # `uv export`; pytest is pinned to the lock's version. setuptools is not in the lock: it is
-      # for the offline installed-wheel loop test (pip wheel --no-build-isolation --no-index).
-      - name: Install browser-gate tooling
+      - name: Install standalone frozen browser-gate tooling
         run: |
-          python -m pip install uv==0.13.8 pytest==9.2.0 "setuptools>=68"
-          uv export --frozen --no-hashes --no-emit-project --only-group browser -o "$RUNNER_TEMP/browser-reqs.txt"
-          python -m pip install -r "$RUNNER_TEMP/browser-reqs.txt"
+          python -m pip install uv==0.13.8
+          uv sync --frozen --project tests/browser-tooling
       - name: Install chromium
-        run: python -m playwright install --with-deps chromium
+        run: uv run --frozen --project tests/browser-tooling python -m playwright install --with-deps chromium
       - name: Real-browser viewer gate (never skips)
-        env:
-          NACHOS_REQUIRE_BROWSER: "1"
-          NACHOS_BROWSER_PYTHON: python
         run: bash scripts/browser_gate.sh
+
+  native-pm-admission:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out supported Hermes 0.22.5 (immutable installed-core baseline)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: bf0203a794a07aac3ff764972ab9087baa4e4f4e
+          path: .hermes-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install core from its frozen graph (no plugin pip fallback)
+        run: |
+          python -m pip install uv==0.13.8
+          uv sync --frozen --project .hermes-source
+      - name: Full native PM install, selected interpreter discovery and new-store smoke
+        run: |
+          CORE_PY=.hermes-source/.venv/bin/python
+          if [ "$RUNNER_OS" = Windows ]; then CORE_PY=.hermes-source/.venv/Scripts/python.exe; fi
+          SOURCE=$(python -c 'from pathlib import Path; print(Path.cwd().as_uri())')
+          "$CORE_PY" tests/native_pm_admission.py --core .hermes-source \
+            --source "$SOURCE" --ref "$(git rev-parse HEAD)" \
+            --home "$RUNNER_TEMP/nachos-native-admission"

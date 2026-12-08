@@ -71,3 +71,26 @@ def test_dev_dependency_group_allows_hermes_pytest_major():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
     assert '"pytest>=9.0.3,<10"' in pyproject
+
+
+def test_browser_tooling_is_not_a_runtime_workspace_member():
+    """uv resolves all member groups, even ones sync does not install."""
+    import tomllib  # noqa: PLC0415 -- contributor checks run on Python 3.11+
+
+    root = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    tooling = ROOT / "tests/browser-tooling"
+    browser = tomllib.loads((tooling / "pyproject.toml").read_text(encoding="utf-8"))
+    lock = tomllib.loads((tooling / "uv.lock").read_text(encoding="utf-8"))
+    runtime_lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    assert "browser" not in root["dependency-groups"]
+    assert "workspace" not in root["tool"]["uv"]
+    assert "playwright" not in {p["name"] for p in runtime_lock["package"]}
+    assert browser["tool"]["uv"]["package"] is False
+    assert "playwright==1.64.1" in browser["project"]["dependencies"]
+    driver = next(p for p in lock["package"] if p["name"] == "playwright")
+    assert driver["version"] == "1.64.1"
+    assert all(w["hash"].startswith("sha256:") for w in driver["wheels"])
+    workflow = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
+    assert "uv sync --frozen --project tests/browser-tooling" in workflow
+    assert "bash scripts/browser_gate.sh" in workflow
+    assert "tests/native_pm_admission.py" in workflow

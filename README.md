@@ -216,6 +216,11 @@ Optional OpenAI-compatible embeddings send recall queries and memory titles, sum
 uv sync --group dev            # pinned dev tools, package installed editable
 bash scripts/check.sh          # ruff, vulture, xenon, pylint duplicate-code, mypy, pytest
 bash scripts/install-hooks.sh  # run the gate before every commit
+
+# Required real-browser release gate, isolated from the runtime workspace:
+uv sync --frozen --project tests/browser-tooling
+uv run --frozen --project tests/browser-tooling python -m playwright install chromium
+bash scripts/browser_gate.sh   # uses the same frozen project; fails on skipped/empty tests
 ```
 
 `test_memory_entry_point_loads_a_callable` reads installed entry points, so install the package first (`uv sync` or `pip install .`). Design: [docs/architecture.md](docs/architecture.md). Benchmarks: [docs/benchmark.md](docs/benchmark.md).
