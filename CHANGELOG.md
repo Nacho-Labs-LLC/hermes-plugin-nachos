@@ -2,6 +2,7 @@
 
 ## 0.8.1 (candidate; unpublished)
 
+- Align package, public module and native/catalog identities at 0.8.1; distinguish candidate immutable-ref installation from the published 0.8.0 source release, with installed release-identity regressions.
 - Preserve merged runtime/contributor/browser tooling isolation; runtime remains stdlib-only without Hermes-core changes.
 - Refresh secure Playwright1.65.3, Ruff0.17.6, Pylint4.1.5 and bootstrap tooling with exact standalone lock records and integrity guards.
 - Retain mypy1.19.1 for Python3.9 target support with an explicit checker-target regression. Public runtime and storage contracts are unchanged.

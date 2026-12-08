@@ -19,17 +19,17 @@ The agent is told this split in the system prompt, and session capture skips any
 
 ## Choose a mode
 
-The feature list below describes **local mode**. Opt-in [remote mode](REMOTE.md) sends explicit memory operations and recall queries to nachos-server API v2; the server owns storage, embeddings, retrieval and authorization. No local remote-corpus copy or stale fallback. Local history/provenance/revert/capture/reconciliation are not remote features. USER/SOUL/skills/checkpoints are not automatically imported. Candidate 0.8.0 is unpublished; do not infer registry/tag availability from this README.
+The feature list below describes **local mode**. Opt-in [remote mode](REMOTE.md) sends explicit memory operations and recall queries to nachos-server API v2; the server owns storage, embeddings, retrieval and authorization. No local remote-corpus copy or stale fallback. Local history/provenance/revert/capture/reconciliation are not remote features. USER/SOUL/skills/checkpoints are not automatically imported. Candidate 0.8.1 is unpublished; do not infer registry/tag availability from this README. Version 0.8.0 is the published source release, not this candidate.
 
 ## Quick start
 
-Identify the actual installation owner and resolved profile home first. For PM-managed Hermes, use supported directory/catalog admission, **not pip injection into the selected environment**. After the release tag is published and verified:
+Identify the actual installation owner and resolved profile home first. For PM-managed Hermes, use supported directory/catalog admission, **not pip injection into the selected environment**. For a source-candidate installation, obtain the reviewed immutable candidate commit from the release handoff; it must be available from the supplied Git source. This is not a released-version admission. For a published release, first verify the tag and its target commit:
 
 ```bash
 hermes plugins install https://github.com/Nacho-Labs-LLC/hermes-plugin-nachos --ref RELEASE_COMMIT_SHA --yes-deps --enable
 ```
 
-Replace RELEASE_COMMIT_SHA with the verified immutable 40-character commit behind v0.8.0 (the CLI rejects tag names in --ref). Run through the intended installation launcher/profile. A directory provider can shadow an entry-point wheel. Preserve previous plugin bytes, selectors/config and consistent complete local state before admission. Owner-managed standalone consumers may install the wheel with their own package manager into an isolated environment; see [installed discovery](docs/installed-discovery.md). This is not a universal active-environment pip instruction.
+Replace RELEASE_COMMIT_SHA with the verified immutable 40-character commit for the intended source candidate or published release (the CLI rejects tag names in --ref). The published v0.8.0 tag targets `94daa9fd0ba925f34c35939fd3670bbea598d056`; it does not contain the 0.8.1 candidate. No v0.8.1 tag is available at candidate preparation time; after publication, verify its actual target rather than reusing the v0.8.0 pin. Run through the intended installation launcher/profile. A directory provider can shadow an entry-point wheel. Preserve previous plugin bytes, selectors/config and consistent complete local state before admission. Owner-managed standalone consumers may install the wheel with their own package manager into an isolated environment; see [installed discovery](docs/installed-discovery.md). This is not a universal active-environment pip instruction.
 
 This version requires **Hermes >=0.21.6** (the minimum verified baseline for profile-scoped credentials and catalog discovery).
 
