@@ -3,10 +3,10 @@ name = "nachos-browser-tooling"
 version = "0.8.1"
 requires-python = ">=3.10"
 dependencies = [
-    "playwright==1.64.1",
+    "playwright==1.65.3",
     "pytest==9.2.0",
-    "pip==26.1.2",
-    "setuptools==82.0.1",
+    "pip==26.3",
+    "setuptools==84.2.1",
 ]
 
 [tool.uv]

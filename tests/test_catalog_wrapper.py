@@ -82,11 +82,11 @@ def test_all_contributor_tools_are_outside_runtime_workspace():
     expected = {
         "build": "1.6.1",
         "pytest": "9.2.0",
-        "ruff": "0.17.4",
+        "ruff": "0.17.6",
         "vulture": "2.16",
         "radon": "6.0.1",
         "xenon": "0.9.3",
-        "pylint": "4.1.3",
+        "pylint": "4.1.5",
         "mypy": "1.19.1",
     }
     resolved = {p["name"]: p["version"] for p in lock["package"]}
@@ -111,9 +111,9 @@ def test_browser_tooling_is_not_a_runtime_workspace_member():
     assert "workspace" not in root.get("tool", {}).get("uv", {})
     assert "playwright" not in {p["name"] for p in runtime_lock["package"]}
     assert browser["tool"]["uv"]["package"] is False
-    assert "playwright==1.64.1" in browser["project"]["dependencies"]
+    assert "playwright==1.65.3" in browser["project"]["dependencies"]
     driver = next(p for p in lock["package"] if p["name"] == "playwright")
-    assert driver["version"] == "1.64.1"
+    assert driver["version"] == "1.65.3"
     assert all(w["hash"].startswith("sha256:") for w in driver["wheels"])
     workflow = (ROOT / ".github/workflows/release-gate.yml").read_text(encoding="utf-8")
     assert "uv sync --frozen --project tests/browser-tooling" in workflow
@@ -121,14 +121,15 @@ def test_browser_tooling_is_not_a_runtime_workspace_member():
     assert "tests/native_pm_admission.py" in workflow
 
 
-def test_relocated_transitive_records_preserve_original_artifact_custody():
-    """Freeze ALL original records/branches, including versions, edges and hashes.
+def test_tooling_records_preserve_reviewed_dependency_refresh_custody():
+    """Freeze ALL reviewed refresh records/branches, including edges and hashes.
 
-    Digests are of canonical JSON package records from original remote
-    94daa9fd0ba925f34c35939fd3670bbea598d056:uv.lock, sorted by (name, version).
-    Not the intermediate isolation checkpoint, which already had browser drift.
-    The standalone virtual projects/editable runtime and new pip/setuptools are
-    excluded explicitly; adding/removing/upgrading any other record must fail.
+    PR22 established exact original relocation custody at 869fddae. The approved
+    dependency refresh intentionally advances the secure browser and contributor
+    graphs; these digests now bind that complete new baseline, not historical
+    versions. Canonical JSON is sorted by (name, version). Only virtual project
+    and editable runtime records are excluded; pip/setuptools are now bound too.
+    Isolation/security assertions above remain independent of this version oracle.
     This is self-contained in source CI; no network or local Git history needed.
     """
     import hashlib  # noqa: PLC0415 -- test-only lock oracle
@@ -137,11 +138,11 @@ def test_relocated_transitive_records_preserve_original_artifact_custody():
     import tomllib  # noqa: PLC0415 -- contributor checks run on Python 3.11+
 
     expected = {
-        "browser-tooling": "3580c53eac35549755e5829ced3e58d2c26ad695953ce12f170ed07a5251930e",
-        "contributor-tooling": "25c80d15661d1835621fdc014895d198407fca0f3283b75b277bd3688cbb21d7",
+        "browser-tooling": "410026fda315b8e7f2ecd07f834f8bd8ef243757235e0700de38efc1e6e537ef",
+        "contributor-tooling": "bdcd87c6465768915d121fa0e05a93a6eef950a2a24f6dc4836dc91a59207d60",
     }
     exclusions = {
-        "browser-tooling": {"nachos-browser-tooling", "pip", "setuptools"},
+        "browser-tooling": {"nachos-browser-tooling"},
         "contributor-tooling": {"nachos-contributor-tooling", "hermes-plugin-nachos"},
     }
     for project, digest in expected.items():
@@ -152,3 +153,30 @@ def test_relocated_transitive_records_preserve_original_artifact_custody():
         )
         serialized = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
         assert hashlib.sha256(serialized).hexdigest() == digest, project
+
+
+def test_frozen_checker_explicitly_supports_public_python_floor(tmp_path):
+    """A newer mypy must not silently ignore the advertised Python 3.9 target."""
+    # The root config selects files, which conflicts with an inline probe. Test
+    # the frozen checker's supported targets independently of source selection.
+    config = tmp_path / "mypy.ini"
+    config.write_text("[mypy]\n", encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy",
+            "--config-file",
+            str(config),
+            "--python-version",
+            "3.9",
+            "-c",
+            "value: int = 1",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "not supported" not in result.stdout + result.stderr

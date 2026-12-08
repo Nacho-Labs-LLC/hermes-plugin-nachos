@@ -28,9 +28,9 @@ fail() {
 command -v "$PY" >/dev/null 2>&1 || fail "interpreter '$PY' not found (set NACHOS_BROWSER_PYTHON)"
 "$PY" -c "import playwright, pytest" >/dev/null 2>&1 \
     || fail "'$PY' lacks playwright and/or pytest (uv sync --frozen --project tests/browser-tooling)"
-"$PY" - <<'PYEOF' || fail "browser tooling must use secure Playwright 1.64.1"
+"$PY" - <<'PYEOF' || fail "browser tooling must use secure Playwright 1.65.3"
 from importlib.metadata import version
-assert version("playwright") == "1.64.1"
+assert version("playwright") == "1.65.3"
 PYEOF
 "$PY" - <<'PYEOF' || fail "chromium is not installed or PLAYWRIGHT_BROWSERS_PATH is wrong (python -m playwright install chromium)"
 import pathlib, sys
