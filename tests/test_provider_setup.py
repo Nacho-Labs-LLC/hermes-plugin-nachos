@@ -34,6 +34,10 @@ def test_setup_schema_describes_all_non_secret_provider_settings():
     schema = NachosMemoryProvider().get_config_schema()
 
     assert {field["key"] for field in schema} == {
+        "mode",
+        "remote_url",
+        "remote_secret_ref",
+        "remote_timeout_s",
         "store",
         "manifest_char_budget",
         "embeddings",

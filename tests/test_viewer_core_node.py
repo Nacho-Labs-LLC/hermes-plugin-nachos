@@ -921,6 +921,56 @@ def conflicting_plan(packet):
     return raw_seal(forged)
 
 
+# Strict contract: hour 24 is never valid, whatever the date form or the separator
+# (including a digit separator, which both fromisoformat and the JS parser allow).
+HOUR24_REJECTED = [
+    "2026-11-16024:00:00Z",
+    "2026-11-16124:00:00Z",
+    "2026-11-16924:00:00+01:00",
+    "2026-11-16_24:00:00Z",
+    "2026-11-16t24:00:00Z",
+    "2026-11-16 24:00:00.5Z",
+    "20261116024:00:00Z",
+    "20261116T24Z",
+    "20261116924Z",
+    "2026-W46-1T24:00:00Z",
+    "2026-W46-1024:00:00Z",
+    "2026-W46024:00:00Z",
+    "2026-W46T24:00Z",
+    "2026W461T240000Z",
+    "2026W461024:00:00Z",
+    "2026W46024:00Z",
+    "2026W46T24Z",
+    "0001-01-01T24:00:00Z",
+    "0001-01-01024:00:00Z",
+    "9999-12-31T24:00:00Z",
+    "9999-12-31924:00:00Z",
+    "2024-02-29T24:00:00-05:00",
+    "2026-11-16T24:00:00+00:00",
+]
+HOUR24_ACCEPTED = [
+    "2026-11-16T00:00:00Z",
+    "2026-11-16T23:00:00Z",
+    "2026-11-16023:00:00Z",
+    "2026-11-16T12:24:00Z",
+    "2026-11-16T12:00:24Z",
+    "2026-11-16T12:00:00.24Z",
+    "2026-11-16T12:00:00.245+01:00",
+    "2026-11-16T00:24:00+00:24",
+    "2026-11-16T00:00:00+02:24",
+    "2026-11-16T12:00:00-02:24:24",
+    "20261116T002400+0024",
+    "20261116T230000Z",
+    "2026-W46-1T12:24:00Z",
+    "2026-W46-1T23:00:00Z",
+    "2026W461T232400Z",
+    "0001-01-01T00:24:00Z",
+    "0001-01-01T00:00:00Z",
+    "9999-12-31T23:24:24Z",
+    "9999-12-31T23:59:59.999999+23:59",
+]
+
+
 def timestamp_matrix():
     fixed = [
         "2026-11-16T12:00:00Z",
@@ -975,6 +1025,12 @@ def timestamp_matrix():
         "2026-00-10T00:00:00Z",
         "2026-04-31T00:00:00Z",
         "2026-11-16T24:00:00Z",
+        "2026-11-16T24:00Z",
+        "2026-11-16T24Z",
+        "2026-11-16T24:00:00.5+01:00",
+        "2026-11-16T24:00:01Z",
+        "20261116T240000Z",
+        "2026-12-31T24:00:00Z",
         "2026-11-16T23:59:59Z",
         "2026-11-16T12:60:00Z",
         "2026-11-16T12:00:60Z",
@@ -1025,6 +1081,7 @@ def timestamp_matrix():
         "2026-11-16T12:00:00+053000",
         "2026-11-16T12:00:00+053000.5",
     ]
+    fixed += HOUR24_REJECTED + HOUR24_ACCEPTED
     rng = random.Random(20260301)
     parts = [
         "2026",
@@ -1579,6 +1636,27 @@ def test_proposal_digest_and_review_context_match(differential):
     for item, js in zip(packet["proposals"], differential.out["review_context"]):
         assert js["digest"] == content_digest("proposal", review_context(packet, item))
         assert js["safe"] == models_module.approval_safe(item)
+
+
+def test_timestamp_hour24_explicit_expectations(differential):
+    """Explicit verdicts in both languages (not merely agreement with the Python oracle)."""
+    js_ok = {
+        info["name"]: js["ok"]
+        for info, js in zip(differential.meta["validation"], differential.out["validation"])
+        if info.get("timestamp")
+    }
+    for stamp in HOUR24_REJECTED:
+        assert py_timestamp_ok(stamp) is False, ("python", stamp)
+        name = "timestamp " + ascii(stamp)
+        if name in js_ok:
+            assert js_ok[name] is False, ("js", stamp)
+    for stamp in HOUR24_ACCEPTED:
+        assert py_timestamp_ok(stamp) is True, ("python", stamp)
+        name = "timestamp " + ascii(stamp)
+        if name in js_ok:
+            assert js_ok[name] is True, ("js", stamp)
+    if sys.version_info >= (3, 11):
+        assert all("timestamp " + ascii(s) in js_ok for s in HOUR24_REJECTED + HOUR24_ACCEPTED)
 
 
 def test_validation_result_shape_checks_agree(differential):

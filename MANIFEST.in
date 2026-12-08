@@ -1,0 +1,3 @@
+include tests/installed_discovery.mjs
+include tests/installed_provider_driver.py
+include docs/installed-discovery.md

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (release candidate; unpublished)
+
+- Opt-in profile-scoped remote memory against nachos-server 0.2.0 API v2. Local remains the default; no existing memories are imported or shared automatically.
+- Fresh server authorization/retrieval, UUID references, exact owner aliases, private-at-creation writes and separate explicit audited sharing. Fail closed on unavailable/unsupported remote operations; no stale local fallback or history/reconciliation parity.
+- Register inert local+remote tool routes before Hermes initializes a profile so installed entry-point discovery and MemoryManager dispatch work in the actual host lifecycle.
+- See REMOTE.md for configuration, timeout/unknown-outcome behavior and data boundaries. Back up each exact home and plugin installation before changing it; restoring the local selector does not undo remote writes.
+- Wheel and source distribution remain stdlib-only. Existing GitHub tag/release + catalog/Git installation is the configured distribution route; no PyPI publisher is present. This candidate deliberately includes the bounded hour24/export-eligibility repair from canonical5ddd81b14f plus lint follow-up e080fb270d, reconciled by inspected squash with fresh owner attribution. Later S1/S2 representation/managed-session commits4bcb980328/1605d33ad0 and both untracked scope documents remain excluded and preserved.
+
 ## 0.7.0
 
 ### Added

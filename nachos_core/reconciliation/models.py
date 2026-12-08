@@ -220,9 +220,46 @@ def finding(value: Any, sources: dict[str, Any]) -> None:
     observations(value["evidence"], value["source_ids"])
 
 
+def _iso_extended_week_separator(s: str, n: int) -> int:
+    if n > 8 and s[8] == "-":
+        if n == 9:
+            return -1
+        return 8 if n > 10 and s[10] in "0123456789" else 10
+    return 8
+
+
+def _iso_basic_week_separator(s: str, n: int) -> int:
+    idx = 7
+    while idx < n and s[idx] in "0123456789":
+        idx += 1
+    if idx < 9:
+        return idx
+    return 7 if idx % 2 == 0 else 8
+
+
+def _iso_separator(s: str) -> int:
+    """Index of the date/time separator, as fromisoformat and the viewer's JS choose it."""
+    n = len(s)
+    if n == 7:
+        return 7
+    if s[4] == "-":
+        return _iso_extended_week_separator(s, n) if s[5] == "W" else 10
+    if s[4] == "W":
+        return _iso_basic_week_separator(s, n)
+    return 8
+
+
 def timestamp(value: Any) -> None:
     """Require an ISO8601 human observation/review time with an explicit zone."""
     text(value)
+    # Python 3.14 fromisoformat normalizes hour 24 to the next day; the strict
+    # contract (shared with the viewer's JS parser) rejects any hour 24, for every
+    # supported date form and separator (a digit separator included).
+    zoned = value.replace("Z", "+00:00")
+    if len(zoned) >= 7:
+        sep = _iso_separator(zoned)
+        if 0 <= sep < len(zoned) and zoned[sep + 1 : sep + 3] == "24":
+            raise ValueError("invalid timestamp")
     try:
         observed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
