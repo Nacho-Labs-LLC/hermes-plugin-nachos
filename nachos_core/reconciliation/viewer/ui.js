@@ -11,7 +11,7 @@
   var S = {
     session: null, fileName: '', selected: null, gen: 0, busy: false,
     filters: { kind: '', finding: '', decision: '' }, showAll: false,
-    edit: null, ledger: {}, ledgerGen: 0, view: 'unified', note: ''
+    edit: null, ledger: {}, approved: {}, exportFailed: false, ledgerGen: 0, view: 'unified', note: ''
   };
 
   function $(id) { return document.getElementById(id); }
@@ -308,25 +308,42 @@
       : 'No document loaded.';
     document.querySelector('[data-action="save-session"]').disabled = !S.session;
     document.querySelector('[data-action="export-plan"]').disabled = !S.session;
+    S.ledger = {}; S.approved = {}; S.exportFailed = false; /* stale eligibility never outlives its session */
     buildFilterOptions();
     renderQueue();
     renderDetail();
     refreshLedger();
   }
 
+  function exportText(id) {
+    var a = S.approved[id]; var led = S.ledger[id];
+    if (a) { return 'approved (revision ' + a.proposal.revision + ', digest ' + a.review_digest + ')'; }
+    if (led) { return led.status + (led.reason ? ' - ' + led.reason : ''); }
+    return S.exportFailed ? '(unavailable)' : '(pending)';
+  }
+  function updateExportRow() {
+    if (S.refs && S.refs.exportDd && S.selected) { S.refs.exportDd.textContent = exportText(S.selected); }
+  }
+
+  /* Eligibility previews are bound to the session object and the latest request: stale
+     successes and stale errors are both ignored. Only the export row and queue tags update. */
   async function refreshLedger() {
-    var my = ++S.ledgerGen; var gen = S.gen;
-    if (!S.session) { return; }
+    var my = ++S.ledgerGen; var sess = S.session;
+    if (!sess) { return; }
     try {
-      var plan = await Core.exportPlan(S.session);
-      if (my !== S.ledgerGen || gen !== S.gen) { return; }
-      var m = {};
+      var plan = await Core.exportPlan(sess);
+      if (my !== S.ledgerGen || sess !== S.session) { return; }
+      var m = {}; var ap = {};
       plan.ledger.forEach(function (l) { m[l.proposal_id] = l; });
-      S.ledger = m;
-      renderQueue();
+      plan.approved.forEach(function (a) { ap[a.proposal.id] = a; });
+      S.ledger = m; S.approved = ap; S.exportFailed = false;
     } catch (e) {
-      if (my === S.ledgerGen) { S.ledger = {}; showError('Export preview unavailable. ' + errText(e)); }
+      if (my !== S.ledgerGen || sess !== S.session) { return; }
+      S.ledger = {}; S.approved = {}; S.exportFailed = true;
+      showError('Export preview unavailable. ' + errText(e));
     }
+    renderQueue();
+    updateExportRow();
   }
 
   /* ------------------------------------------------------------- filters */
@@ -571,11 +588,11 @@
     if (!S.selected || !record(S.selected)) { box.appendChild(el('p', { text: 'Select a proposal from the queue.' })); return; }
     var rec = record(S.selected); var p = current(rec); var fm = findingMap();
     box.appendChild(el('h2', { tabindex: '-1', text: 'Proposal ' + p.id + ' (revision ' + p.revision + ')' }));
-    var led = S.ledger[rec.proposal_id];
-    box.appendChild(dl([['decision', rec.decision], ['accepted digest', rec.accepted_digest === null ? '(none)' : rec.accepted_digest],
+    var summary = dl([['decision', rec.decision], ['accepted digest', rec.accepted_digest === null ? '(none)' : rec.accepted_digest],
       ['kind', p.kind || '(unspecified)'], ['confidence', p.confidence || '(unspecified)'],
       ['depends on', p.depends_on.length ? p.depends_on.join(', ') : '(none)'],
-      ['export', led ? led.status + (led.reason ? ' - ' + led.reason : '') : '(pending)']]));
+      ['export', exportText(rec.proposal_id)]]);
+    box.appendChild(summary);
 
     /* actions */
     var safe = Core.approvalSafe(p);
@@ -601,7 +618,7 @@
     box.appendChild(warn);
     var why = el('p', { class: 'note', data: { testid: 'accept-reason' } });
     box.appendChild(why);
-    S.refs = { acts: acts, warn: warn, why: why, safe: safe };
+    S.refs = { acts: acts, warn: warn, why: why, safe: safe, exportDd: summary.lastChild };
 
     if (S.edit) {
       box.appendChild(verifyPanel(fm));

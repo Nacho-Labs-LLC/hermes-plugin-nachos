@@ -2,7 +2,7 @@
 
 Nachos is a durable-memory provider for [Hermes Agent](https://hermes-agent.nousresearch.com). It keeps what the agent should remember across sessions (projects, environment, decisions, procedures) in a small local store, and puts a short table of contents of that store in the system prompt. The agent pulls full entries when it needs them.
 
-- **Local-first and private.** Memory lives in files under your Hermes home. Nothing leaves the machine unless you point embeddings at a remote endpoint. Secrets are redacted on write.
+- **Local by default.** Local memory lives under the selected Hermes home. Hosted embeddings transmit queries/excerpts; capture in review mode can transmit transcripts, memory summaries and USER facts to the auxiliary model before approval. Set `capture: off` to disable capture. Redaction is not complete secret protection.
 - **Free to run.** No LLM call happens on the request path. The only optional LLM use is a background pass that suggests memories after a session, and you choose its model.
 - **Low dependency.** Lexical recall works with the Python standard library alone. Semantic recall is an optional add-on (a small local model, an OpenAI-compatible endpoint, or `sentence-transformers`).
 - **Multi-layered.** Hybrid recall, supersede tracking, links, confidence signals, history search, a review inbox, offline maintenance and reconciliation, and undo. See [How it works](#how-it-works).
@@ -17,15 +17,19 @@ Nachos replaces Hermes' built-in general memory (`MEMORY.md`) only:
 
 The agent is told this split in the system prompt, and session capture skips anything that belongs to the soul or user layers.
 
+## Choose a mode
+
+The feature list below describes **local mode**. Opt-in [remote mode](REMOTE.md) sends explicit memory operations and recall queries to nachos-server API v2; the server owns storage, embeddings, retrieval and authorization. No local remote-corpus copy or stale fallback. Local history/provenance/revert/capture/reconciliation are not remote features. USER/SOUL/skills/checkpoints are not automatically imported. Candidate 0.8.0 is unpublished; do not infer registry/tag availability from this README.
+
 ## Quick start
 
-Install into the Python environment that runs Hermes:
+Identify the actual installation owner and resolved profile home first. For PM-managed Hermes, use supported directory/catalog admission, **not pip injection into the selected environment**. After the release tag is published and verified:
 
 ```bash
-python -m pip install "git+https://github.com/Nacho-Labs-LLC/hermes-plugin-nachos.git@v0.7.0"
+hermes plugins install https://github.com/Nacho-Labs-LLC/hermes-plugin-nachos --ref RELEASE_COMMIT_SHA --yes-deps --enable
 ```
 
-Alternatively, keep the repository root at `$HERMES_HOME/plugins/nachos/`.
+Replace RELEASE_COMMIT_SHA with the verified immutable 40-character commit behind v0.8.0 (the CLI rejects tag names in --ref). Run through the intended installation launcher/profile. A directory provider can shadow an entry-point wheel. Preserve previous plugin bytes, selectors/config and consistent complete local state before admission. Owner-managed standalone consumers may install the wheel with their own package manager into an isolated environment; see [installed discovery](docs/installed-discovery.md). This is not a universal active-environment pip instruction.
 
 This version requires **Hermes >=0.21.6** (the minimum verified baseline for profile-scoped credentials and catalog discovery).
 
@@ -63,7 +67,7 @@ Internals (stores, index, ranking, links, capture): [docs/architecture.md](docs/
 
 ## Migrate
 
-Nachos never copies other memory automatically. Import once with:
+Nachos never copies other memory automatically. The following **source-checkout, local-only** importer is not a remote migration procedure or permission to import existing private data:
 
 ```bash
 python tools/import_memories.py <source>            # dry run
