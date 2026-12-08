@@ -59,7 +59,8 @@ step "xenon (gate: no block worse than C, no module worse than B, average A)"
 "$PY" -m xenon --max-absolute C --max-modules B --max-average A "${SRC_DIRS[@]}"
 
 step "pylint duplicate-code (min-similarity-lines from pyproject)"
-"$PY" -m pylint --disable=all --enable=duplicate-code "${SRC_DIRS[@]}" tests
+# The standalone browser project's virtualenv is tooling, not test source.
+"$PY" -m pylint --disable=all --enable=duplicate-code --ignore=.venv "${SRC_DIRS[@]}" tests
 
 step "pytest"
 PYTEST_ARGS=(tests -q)

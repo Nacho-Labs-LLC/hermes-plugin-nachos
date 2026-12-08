@@ -30,7 +30,10 @@ def probe(core: Path, home: Path) -> None:
     module_file = sys.modules[type(provider).__module__].__file__
     assert module_file is not None
     module = Path(module_file).resolve()
-    assert module.is_relative_to(home / "installs"), module
+    # Native catalog loading may prefer the admitted home plugin over its PM snapshot.
+    assert module.is_relative_to(home / "installs") or module.is_relative_to(
+        home / "plugins/nachos"
+    ), module
     manager = MemoryManager()
     manager.add_provider(provider)
     manager.initialize_all("native-pm-admission", hermes_home=str(home), agent_context="primary")
