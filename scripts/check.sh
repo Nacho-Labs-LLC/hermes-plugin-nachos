@@ -8,17 +8,19 @@
 #   NACHOS_REQUIRE_BROWSER=1 NACHOS_BROWSER_PYTHON=/path/to/python-with-playwright \
 #       bash scripts/check.sh        # also run the real-browser viewer gate (scripts/browser_gate.sh)
 #
-# Install the pinned tools with:  uv sync --group dev   (or: pip install --group dev)
-# Uses .venv/bin/python3 when present, else python3.
+# Install the frozen standalone tools with:
+#   uv sync --frozen --project tests/contributor-tooling
+# Includes the package under test editable; never joins the runtime workspace.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-if [ -x ".venv/bin/python3" ]; then
-    PY=".venv/bin/python3"
-else
-    PY="python3"
+command -v uv >/dev/null 2>&1 || { echo "uv is required for frozen contributor tooling" >&2; exit 2; }
+uv sync --frozen --project "$ROOT/tests/contributor-tooling"
+PY="$ROOT/tests/contributor-tooling/.venv/bin/python"
+if [ ! -x "$PY" ]; then
+    PY="$ROOT/tests/contributor-tooling/.venv/Scripts/python.exe"
 fi
 
 SRC_DIRS=(nachos_core nachos_hermes plugins tools)
@@ -31,8 +33,7 @@ for tool in ruff mypy vulture radon xenon pylint pytest; do
 done
 if [ "${#missing[@]}" -gt 0 ]; then
     echo "ERROR: missing dev tools: ${missing[*]}" >&2
-    echo "  Install the pinned set:  uv sync --group dev" >&2
-    echo "  or:                      $PY -m pip install --group dev   (pip >= 25.1)" >&2
+    echo "  Install the frozen set: uv sync --frozen --project tests/contributor-tooling" >&2
     exit 1
 fi
 

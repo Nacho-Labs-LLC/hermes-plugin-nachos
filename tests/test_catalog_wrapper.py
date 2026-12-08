@@ -66,11 +66,36 @@ spec.loader.exec_module(module)
     assert result.returncode == 0, result.stderr
 
 
-def test_dev_dependency_group_allows_hermes_pytest_major():
-    """Catalog dependency preparation remains compatible with Hermes' pytest 9."""
-    pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+def test_all_contributor_tools_are_outside_runtime_workspace():
+    """Native PM resolves every root group, not just installed groups."""
+    import tomllib  # noqa: PLC0415 -- contributor checks run on Python 3.11+
 
-    assert '"pytest>=9.0.3,<10"' in pyproject
+    root = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    tooling = ROOT / "tests/contributor-tooling"
+    project = tomllib.loads((tooling / "pyproject.toml").read_text(encoding="utf-8"))
+    lock = tomllib.loads((tooling / "uv.lock").read_text(encoding="utf-8"))
+    runtime_lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    assert not root.get("dependency-groups")
+    assert not root.get("tool", {}).get("uv", {}).get("workspace")
+    assert {p["name"] for p in runtime_lock["package"]} == {"hermes-plugin-nachos"}
+    assert project["tool"]["uv"]["package"] is False
+    expected = {
+        "build": "1.6.1",
+        "pytest": "9.2.0",
+        "ruff": "0.17.4",
+        "vulture": "2.16",
+        "radon": "6.0.1",
+        "xenon": "0.9.3",
+        "pylint": "4.1.3",
+        "mypy": "1.19.1",
+    }
+    resolved = {p["name"]: p["version"] for p in lock["package"]}
+    assert all(resolved[name] == version for name, version in expected.items())
+    assert '"pytest>=9.0.3,<10"' in (tooling / "pyproject.toml").read_text()
+    script = (ROOT / "scripts/check.sh").read_text()
+    assert 'uv sync --frozen --project "$ROOT/tests/contributor-tooling"' in script
+    workflow = (ROOT / ".github/workflows/release-gate.yml").read_text()
+    assert "uv sync --frozen --project tests/contributor-tooling" in workflow
 
 
 def test_browser_tooling_is_not_a_runtime_workspace_member():
@@ -82,8 +107,8 @@ def test_browser_tooling_is_not_a_runtime_workspace_member():
     browser = tomllib.loads((tooling / "pyproject.toml").read_text(encoding="utf-8"))
     lock = tomllib.loads((tooling / "uv.lock").read_text(encoding="utf-8"))
     runtime_lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    assert "browser" not in root["dependency-groups"]
-    assert "workspace" not in root["tool"]["uv"]
+    assert "browser" not in root.get("dependency-groups", {})
+    assert "workspace" not in root.get("tool", {}).get("uv", {})
     assert "playwright" not in {p["name"] for p in runtime_lock["package"]}
     assert browser["tool"]["uv"]["package"] is False
     assert "playwright==1.64.1" in browser["project"]["dependencies"]

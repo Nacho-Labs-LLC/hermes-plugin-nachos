@@ -47,7 +47,7 @@ The adversarial set has `current` (37), `outdated` (24, worded from the supersed
 
 ## Running it
 
-From the repository root with the dev environment (`uv sync --group dev`); lexical runs need nothing else.
+From the repository root with the dev environment (`uv sync --frozen --project tests/contributor-tooling`; run Python via `uv run --frozen --project tests/contributor-tooling python`); lexical runs need nothing else.
 
 ```bash
 python -m bench                                   # lexical only (--embeddings off)
