@@ -44,7 +44,7 @@ dev = [
     "pylint==4.1.3",
     # mypy 1.19.x is the last line that still accepts python_version = "3.9" (the runtime
     # target); mypy >= 1.20 requires 3.10+. Keep CI's pip install in release-gate.yml in sync.
-    "mypy==1.19.1",
+    "mypy==2.4.1",
 ]
 # Real-browser gate for the reconciliation viewer (scripts/browser_gate.sh). Kept out of `dev`
 # so the default check stays dependency-light. After installing, run
