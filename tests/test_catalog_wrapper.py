@@ -119,3 +119,36 @@ def test_browser_tooling_is_not_a_runtime_workspace_member():
     assert "uv sync --frozen --project tests/browser-tooling" in workflow
     assert "bash scripts/browser_gate.sh" in workflow
     assert "tests/native_pm_admission.py" in workflow
+
+
+def test_relocated_transitive_records_preserve_original_artifact_custody():
+    """Freeze ALL original records/branches, including versions, edges and hashes.
+
+    Digests are of canonical JSON package records from original remote
+    94daa9fd0ba925f34c35939fd3670bbea598d056:uv.lock, sorted by (name, version).
+    Not the intermediate isolation checkpoint, which already had browser drift.
+    The standalone virtual projects/editable runtime and new pip/setuptools are
+    excluded explicitly; adding/removing/upgrading any other record must fail.
+    This is self-contained in sdists/CI; no network or local Git history needed.
+    """
+    import hashlib  # noqa: PLC0415 -- test-only lock oracle
+    import json  # noqa: PLC0415 -- test-only lock oracle
+
+    import tomllib  # noqa: PLC0415 -- contributor checks run on Python 3.11+
+
+    expected = {
+        "browser-tooling": "3580c53eac35549755e5829ced3e58d2c26ad695953ce12f170ed07a5251930e",
+        "contributor-tooling": "25c80d15661d1835621fdc014895d198407fca0f3283b75b277bd3688cbb21d7",
+    }
+    exclusions = {
+        "browser-tooling": {"nachos-browser-tooling", "pip", "setuptools"},
+        "contributor-tooling": {"nachos-contributor-tooling", "hermes-plugin-nachos"},
+    }
+    for project, digest in expected.items():
+        lock = tomllib.loads((ROOT / "tests" / project / "uv.lock").read_text())
+        records = sorted(
+            [p for p in lock["package"] if p["name"] not in exclusions[project]],
+            key=lambda p: (p["name"], p["version"]),
+        )
+        serialized = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+        assert hashlib.sha256(serialized).hexdigest() == digest, project

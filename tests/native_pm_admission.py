@@ -82,7 +82,8 @@ def main() -> None:
         ),
         encoding="utf-8",
     )
-    env = {k: v for k, v in os.environ.items() if not k.startswith("HERMES_")}
+    # Keep inherited worker/delegation fences; only the disposable home changes.
+    env = os.environ.copy()
     env.update(HERMES_HOME=str(home), PYTHONDONTWRITEBYTECODE="1")
     command = [
         sys.executable,
